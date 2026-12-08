@@ -1,0 +1,71 @@
+# ===========================================================================
+# SmartNutri AI — infrastructure de developpement local
+# ---------------------------------------------------------------------------
+#   docker compose up -d        demarrer
+#   docker compose ps           etat des services
+#   docker compose logs -f db   journaux
+#   docker compose down         arreter (les donnees sont CONSERVEES)
+#   docker compose down -v      arreter ET SUPPRIMER les donnees
+#
+# Ce fichier decrit l'environnement de DEVELOPPEMENT uniquement. La
+# configuration de production fera l'objet de l'etape 13.
+# ===========================================================================
+
+name: smartnutri
+
+services:
+  db:
+    # Version epinglee a l'exact : une montee de majeure de PostgreSQL impose
+    # une migration du repertoire de donnees et ne doit jamais etre subie.
+    image: postgres:18.7-trixie
+    container_name: smartnutri-db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-smartnutri}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-smartnutri_local_dev}
+      POSTGRES_DB: ${DATABASE_NAME:-smartnutri_dev}
+      # Desactive l'authentification implicite par confiance : meme en local,
+      # un mot de passe est exige. Evite de prendre l'habitude du contraire.
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256 --encoding=UTF8 --locale=C'
+
+    ports:
+      # Lie a 127.0.0.1 et non a 0.0.0.0 : la base n'est joignable que depuis
+      # cette machine, jamais depuis le reseau local.
+      - '127.0.0.1:${DATABASE_PORT:-5432}:5432'
+
+    volumes:
+      # ATTENTION — point de montage specifique a PostgreSQL 18+.
+      # Depuis la majeure 18, les images officielles rangent les donnees dans
+      # un sous-repertoire portant le numero de majeure
+      # (/var/lib/postgresql/18/docker) afin que `pg_upgrade --link` puisse
+      # fonctionner sans franchir une frontiere de montage. Monter le volume
+      # sur /var/lib/postgresql/data — la convention des versions <= 17 —
+      # fait echouer le conteneur au demarrage, en boucle.
+      - db-data:/var/lib/postgresql
+      # Scripts executes UNE SEULE FOIS, a la toute premiere initialisation du
+      # volume. Ils creent la base de test. Pour les rejouer :
+      # docker compose down -v && docker compose up -d
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+
+    healthcheck:
+      # `pg_isready` seul renvoie un succes des que le socket repond, parfois
+      # avant que la base soit reellement interrogeable. On execute donc une
+      # vraie requete.
+      test: ['CMD-SHELL', 'pg_isready -U ${DATABASE_USER:-smartnutri} -d ${DATABASE_NAME:-smartnutri_dev} -q && psql -U ${DATABASE_USER:-smartnutri} -d ${DATABASE_NAME:-smartnutri_dev} -c "SELECT 1" -q']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+    # Garde-fous de ressources : evite qu'une requete pathologique pendant le
+    # developpement sature la machine.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+volumes:
+  db-data:
+    name: smartnutri-db-data

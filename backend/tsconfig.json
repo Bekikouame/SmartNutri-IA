@@ -1,0 +1,82 @@
+{
+  /* ==========================================================================
+     Configuration de REFERENCE : editeur, verification de types et tests.
+     Elle couvre src/ ET test/. La compilation de production utilise
+     tsconfig.build.json, qui exclut les tests.
+     ========================================================================== */
+  "compilerOptions": {
+    /* --- Cible et format de modules ---------------------------------------
+       NestJS 12 est publie en ESM PUR : ses paquets declarent
+       "type": "module" et ne fournissent aucun build CommonJS. Le projet est
+       donc necessairement ESM ("type": "module" dans package.json).
+
+       Consequence pratique : tout import relatif doit porter l'extension
+       « .js », meme en TypeScript — c'est la resolution de Node en ESM, pas
+       une convention de ce projet.                                          */
+    "module": "node16",
+    "moduleResolution": "node16",
+    "target": "ES2023",
+    "lib": ["ES2023"],
+
+    /* --- Decorateurs ------------------------------------------------------
+       OBLIGATOIRE. NestJS resout ses dependances en lisant les metadonnees
+       de type emises par le compilateur (@Injectable, @Body...), et TypeORM
+       deduira le type SQL des colonnes de la meme facon a l'etape 3. Sans
+       emitDecoratorMetadata, l'injection de dependances echoue au demarrage
+       avec des messages difficiles a diagnostiquer.                         */
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+
+    /* --- Rigueur de typage ------------------------------------------------
+       Mode strict complet. Chaque option est listee explicitement pour qu'un
+       assouplissement futur soit un choix conscient et tracable.            */
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "strictFunctionTypes": true,
+    "strictBindCallApply": true,
+    "noImplicitThis": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true,
+    "useUnknownInCatchVariables": true,
+
+    /* --- Interoperabilite -------------------------------------------------
+       skipLibCheck evite qu'une erreur de typage interne a une dependance
+       tierce bloque notre build, sans relacher la rigueur sur notre code.   */
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+
+    /* Exige que chaque fichier soit transpilable independamment des autres.
+       Requis par ts-jest avec le format de modules node16, et garantit que
+       le code reste compatible avec un transpileur rapide (swc, esbuild) si
+       le temps de compilation devient un probleme.                          */
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+
+    /* Perimetre explicite des types globaux. Par defaut TypeScript inclut
+       tout node_modules/@types, donc aussi les types de dependances
+       transitives : le perimetre deviendrait implicite et instable.         */
+    "types": ["node", "jest"],
+
+    /* --- Sortie ----------------------------------------------------------- */
+    /* Avec isolatedModules, TypeScript exige un rootDir explicite. Cette
+       configuration ne sert qu'a verifier et a tester (jamais a emettre) :
+       la racine est donc le projet entier, src/ et test/ compris. La
+       compilation reelle utilise tsconfig.build.json, ou rootDir vaut src/. */
+    "rootDir": ".",
+    "outDir": "./dist",
+    "declaration": false,
+    "removeComments": true,
+    "sourceMap": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./dist/.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

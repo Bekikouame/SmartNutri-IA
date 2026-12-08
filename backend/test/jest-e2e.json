@@ -1,0 +1,13 @@
+{
+  "rootDir": "..",
+  "roots": ["<rootDir>/test"],
+  "testRegex": ".e2e-spec.ts$",
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "testEnvironment": "node",
+  "extensionsToTreatAsEsm": [".ts"],
+  "moduleNameMapper": { "^(\\.{1,2}/.*)\\.js$": "$1" },
+  "transform": {
+    "^.+\\.tsx?$": ["ts-jest", { "useESM": true, "tsconfig": "<rootDir>/tsconfig.json" }]
+  },
+  "testTimeout": 30000
+}

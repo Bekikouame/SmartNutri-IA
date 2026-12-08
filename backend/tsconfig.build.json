@@ -1,0 +1,11 @@
+{
+  /* Configuration de COMPILATION utilisee par « nest build ».
+     Elle n'emet que le code applicatif : ni tests unitaires, ni tests e2e. */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "test", "**/*.spec.ts"]
+}

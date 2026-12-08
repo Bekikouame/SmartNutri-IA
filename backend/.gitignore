@@ -1,0 +1,35 @@
+# Dependances
+node_modules/
+.npm/
+
+# Build
+dist/
+build/
+*.tsbuildinfo
+
+# Tests
+coverage/
+.jest-cache/
+
+# Environnement — JAMAIS de .env reel dans Git
+.env
+.env.local
+.env.development
+.env.production
+!.env.example
+
+# EXCEPTION : .env.test est versionne. Il ne contient que les identifiants du
+# conteneur PostgreSQL local (joignable uniquement depuis 127.0.0.1) et permet
+# a la suite de tests de fonctionner apres un clone et en CI.
+# Aucun secret reel ne doit y figurer.
+!.env.test
+
+# Logs
+logs/
+*.log
+
+# TypeORM — migrations generees : VERSIONNEES (voir src/database/migrations)
+# Ne pas ignorer. Ligne volontairement laissee en commentaire.
+
+# macOS
+.DS_Store

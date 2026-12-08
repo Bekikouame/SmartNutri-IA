@@ -1,0 +1,35 @@
+# ---------------------------------------------------------------------------
+# SmartNutri AI — fichiers ignores a la racine du mono-depot
+# ---------------------------------------------------------------------------
+
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Editeurs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# Secrets — AUCUN fichier d'environnement reel ne doit entrer dans Git.
+# Seuls les .env.example (sans valeur sensible) sont versionnes.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependances et builds (regles detaillees dans backend/.gitignore)
+node_modules/
+dist/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Volumes Docker locaux
+.docker-data/
