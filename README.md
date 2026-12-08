@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # SmartNutri AI
 
 Application mobile de nutrition et de suivi du bien-etre.
@@ -36,3 +37,7 @@ Le projet suit un plan de developpement en 14 etapes (0 a 13).
 - [ ] **Etape 11** — Suivi (mesures, hydratation, resumes quotidiens)
 - [ ] **Etape 12** — Notifications
 - [ ] **Etape 13** — Production et CI/CD
+=======
+# SmartNutri-IA
+SmartNutri-IA
+>>>>>>> 0b22f6d2c676a21f6a6a8579af47db8093559ef5
