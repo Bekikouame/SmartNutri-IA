@@ -59,7 +59,7 @@ points bloquants releves par l'audit, du plus grave au moins grave.
 - [~] **Donnees personnelles** — suppression d'un compte livree (D-027) ; retrait de consentement effectif pour `photo_storage` et `ai_photo_analysis` (D-032) ; reste l'effet des trois autres
 - [~] **Authentification** — mecanisme de verification livre (D-028) ; envoi simule, fournisseur reel a choisir
 - [x] **Catalogue** — 25 222 fiches reelles Open Food Facts (16 656 a composition verifiee), valeurs inventees supprimees, fibre facultative (D-026)
-- [ ] **Intelligence artificielle** — remplacer la simulation par le service Python independant
+- [~] **Intelligence artificielle** — EN ATTENTE DU MODELE (decision du proprietaire, 2026-12-11) : le modele est en conception dans un projet separe et sera integre quand il sera pret. Le backend l'attend derriere `FoodAnalysisProvider` : une classe et une ligne de liaison dans `ai.module.ts`
 - [x] **Suivi et activites** — fuseau par utilisateur, MET par activite, poids utilise conserve, rattrapage des estimations (D-030)
 - [~] **Notifications** — les trois rappels sont produits par une passe periodique, ETEINTE par defaut (D-033) ; l'envoi push reste a faire
 - [ ] **Production** — deploiement, sauvegardes, revue de securite par un tiers
