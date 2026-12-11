@@ -36,7 +36,8 @@ npm -v    # 11.21.3
 cd backend
 cp .env.example .env
 npm install
-npm run db:up          # demarre PostgreSQL et attend qu'il soit pret
+npm run db:up          # demarre PostgreSQL ET le stockage d'images, et attend
+npm run storage:init   # cree le seau des images (idempotent)
 ```
 
 ### Base de donnees
@@ -56,9 +57,54 @@ npm run db:psql        # ouvrir un client psql sur la base de developpement
 docker compose down -v # arreter ET SUPPRIMER les donnees
 ```
 
+### Stockage des images
+
+Les photos de repas ne sont **pas** stockees dans PostgreSQL (§9 du cahier des
+charges) mais dans un service compatible S3 — MinIO, dans le meme
+`compose.yaml`, demarre par `npm run db:up`.
+
+| Seau | Usage | Fichier d'environnement |
+|---|---|---|
+| `smartnutri-meals` | developpement | `.env` |
+| `smartnutri-meals-test` | tests — **contenu jetable** | `.env.test` |
+
+```bash
+npm run storage:init        # cree le seau de developpement, si absent
+npm run storage:init:test   # cree le seau de TEST, si absent
+npm run storage:logs        # journaux du stockage
+```
+
+Les deux commandes sont idempotentes. La suite de tests cree son seau
+elle-meme, pour rester autonome apres un `docker compose down -v`.
+
+L'image Docker employee est `bitnamilegacy/minio`, **archivee** : les images
+officielles de MinIO ne sont plus tirables sans compte depuis fin 2026. Elle ne
+recoit plus de correctif de securite, ce qui est acceptable en developpement
+local — l'etape 13 doit trancher pour la production (voir D-018).
+
+### Moteur d'analyse d'images
+
+Le moteur est derriere une interface (`FoodAnalysisProvider`), et un seul point
+du code decide lequel tourne : la liaison du jeton dans
+`src/modules/ai/ai.module.ts`.
+
+**Le fournisseur actuel est une SIMULATION.** Il ne reconnait rien : il prend
+l'empreinte de l'image et en tire des resultats. Son nom, `simulation-interne`,
+est inscrit en base et renvoye dans chaque reponse de l'API — aucun appelant ne
+peut croire a une analyse reelle.
+
+| Variable | Defaut | Role |
+|---|---|---|
+| `AI_ANALYSIS_TIMEOUT_MS` | 15000 | delai accorde a UNE analyse |
+| `AI_SIMULATED_LATENCY_MS` | 0 | latence artificielle, pour rendre le timeout verifiable |
+
+Il n'y a pas de variable choisissant le moteur : une seule implementation
+existe, et un reglage a valeur unique serait du code mort (voir D-019).
+
 ### Migrations
 
-Aucune migration n'existe encore : le modele de donnees est l'etape 3.
+Les migrations vivent dans `src/database/migrations/`. Elles sont ecrites a la
+main plutot que generees sans relecture (voir D-013).
 
 ```bash
 npm run migration:show         # etat, base de developpement
@@ -83,9 +129,15 @@ npm run start:prod     # execution du build
 | Ressource | URL |
 |---|---|
 | API | http://localhost:3000/api/v1 |
-| Etat de sante | http://localhost:3000/api/v1/health |
+| Disponibilite — base ET stockage | http://localhost:3000/api/v1/health |
+| Vie du processus — aucune dependance | http://localhost:3000/api/v1/health/live |
 | Swagger | http://localhost:3000/api/docs |
 | OpenAPI JSON | http://localhost:3000/api/docs-json |
+
+Les deux sondes ne servent pas a la meme chose, et les confondre coute cher :
+brancher le redemarrage de l'orchestrateur sur `/health` ferait redemarrer en
+boucle des instances saines pendant une panne de PostgreSQL. Voir
+[`../docs/deploiement.md`](../docs/deploiement.md) §5.
 
 ## Qualite et tests
 
@@ -98,9 +150,87 @@ npm run test:cov       # tests unitaires + couverture
 npm run test:e2e       # tests de bout en bout + integration PostgreSQL
 ```
 
-Les tests d'integration exigent un conteneur demarre (`npm run db:up`). Ils
-echouent sans base, et c'est voulu : un test de connexion qui passerait sans
-base ne prouverait rien.
+Les tests d'integration exigent les conteneurs demarres (`npm run db:up`), base
+**et** stockage. Ils echouent sans eux, et c'est voulu : un test de connexion
+qui passerait sans base ne prouverait rien, et un test de depot de photo qui
+passerait sans seau prouverait encore moins.
+
+Les memes commandes tournent en integration continue, contre un vrai PostgreSQL
+et un vrai stockage : voir [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+
+## Image de production
+
+```bash
+docker build -t smartnutri-backend:local .
+
+docker run --rm smartnutri-backend:local
+# -> s'arrete en nommant chaque variable manquante. C'est le comportement
+#    attendu : aucune valeur par defaut ne doit faire demarrer la production.
+```
+
+L'image est en trois etapes et tourne sous l'utilisateur `node`, non
+privilegie. Le compilateur NestJS, ESLint et Jest n'y sont pas. Son
+`HEALTHCHECK` interroge la sonde de **vie**, pas celle de disponibilite.
+
+L'execution de production est decrite dans
+[`compose.prod.yaml`](compose.prod.yaml), et la marche a suivre dans
+[`../docs/deploiement.md`](../docs/deploiement.md). **Aucun deploiement n'a ete
+effectue** : le cahier des charges l'interdit sans autorisation explicite.
+
+## Limitation de debit
+
+Deux limites, a compteurs separes, reglees par l'environnement :
+
+| Groupe | Variable | Defaut |
+|---|---|---|
+| Les 4 routes `/auth/*` | `RATE_LIMIT_AUTH_MAX` | 10 / min |
+| Toutes les autres | `RATE_LIMIT_MAX` | 120 / min |
+| Les 2 sondes de supervision | aucune limite | — |
+
+Une route nouvelle est limitee sans qu'on y pense : le garde est global. Une
+route sensible se declare avec `@LimiteStricte()`, une sonde avec
+`@SansLimiteDeDebit()` — et jamais avec des chiffres ecrits dans le
+decorateur, puisque les limites viennent de l'environnement.
+
+`.env.test` porte des limites enormes, volontairement : les suites de tests
+envoient des centaines de requetes depuis la meme adresse. Le limiteur est
+eprouve par [`test/rate-limit.e2e-spec.ts`](test/rate-limit.e2e-spec.ts), qui
+demarre sa propre application avec des limites minuscules.
+
+**A savoir** : le compteur vit dans la memoire du processus. Avec N instances,
+la limite reelle est N fois celle annoncee. Voir
+[`../docs/securite.md`](../docs/securite.md) §1.7.
+
+## Donnees de reference : l'ecriture passe par la ligne de commande
+
+Deux catalogues ne sont la propriete de personne et sont partages par tous les
+utilisateurs : les aliments et les activites. Le projet n'a **aucun systeme de
+role** — la table `users` n'a pas de colonne de role. Ouvrir une route
+d'ecriture a tout compte authentifie laisserait donc n'importe qui changer les
+calories d'un aliment, ou l'intensite d'une activite, pour tout le monde.
+
+L'ecriture se fait par deux commandes, qui exigent un acces au serveur :
+
+```bash
+npm run catalogue:import -- catalogue-exemple.json    # aliments
+npm run activites:import  -- activites-exemple.json   # activites
+
+NODE_ENV=test npm run catalogue:import -- catalogue-exemple.json
+NODE_ENV=test npm run activites:import  -- activites-exemple.json
+```
+
+Les deux sont **idempotentes** : relancer avec le meme fichier ne cree aucun
+doublon et met simplement les champs a jour. Les deux sont **tout ou rien** :
+une ligne refusee annule l'import entier.
+
+Les deux fichiers `*-exemple.json` servent a montrer le format et a faire
+tourner les tests. **Ce ne sont pas des referentiels.** Aucune valeur
+nutritionnelle n'a ete inventee par le backend ; pour le catalogue alimentaire,
+fournissez un export CIQUAL ou USDA. Pour les activites, le classement en bandes
+d'intensite suit la classification ACSM, mais il doit etre valide avant mise en
+service — c'est l'entree du calcul des calories depensees.
+
+Voir D-017 et D-020 dans `docs/decisions.md`.
 
 ## Architecture
 
@@ -127,7 +257,7 @@ src/
 │   ├── data-source-options.ts  Options TypeORM — garde-fous de schema
 │   ├── database.module.ts      Connexion PostgreSQL (TypeOrmModule)
 │   ├── data-source.ts          DataSource de la CLI de migrations
-│   └── migrations/             Migrations versionnees (vide : etape 3)
+│   └── migrations/             Migrations versionnees (6 migrations)
 ├── modules/             (etapes 4 a 12 : modules metier par domaine)
 └── health/              Supervision — seul module fonctionnel a l'etape 1
 ```

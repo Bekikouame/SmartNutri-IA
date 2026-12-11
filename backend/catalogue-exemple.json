@@ -1,0 +1,77 @@
+{
+  "_avertissement": "FICHIER D'EXEMPLE — LES VALEURS CI-DESSOUS NE SONT PAS DES DONNEES DE REFERENCE. Elles servent uniquement a montrer le format attendu et a faire tourner les tests. Pour alimenter le vrai catalogue, fournissez un export CIQUAL ou USDA : aucune valeur nutritionnelle n'a ete inventee par le backend, et aucune ne doit l'etre.",
+  "_format": {
+    "categories": "name (unique, sensible a la casse), description (facultative)",
+    "items": "name, categoryName (doit exister dans categories ou en base), source (insensible a la casse), les cinq valeurs POUR 100 G en CHAINES de caracteres (jamais des nombres : voir la decision D-012), description facultative",
+    "idempotence": "relancer l'import avec le meme fichier ne cree aucun doublon ; la cle est (lower(name), lower(source))"
+  },
+  "categories": [
+    { "name": "Feculents", "description": "Riz, pates, pommes de terre, pain." },
+    { "name": "Viandes", "description": "Viandes et volailles." },
+    { "name": "Produits laitiers", "description": "Lait, cremes, fromages, yaourts." },
+    { "name": "Fruits", "description": "Fruits frais et secs." },
+    { "name": "Legumes", "description": null }
+  ],
+  "items": [
+    {
+      "name": "Riz blanc cuit",
+      "categoryName": "Feculents",
+      "source": "exemple",
+      "caloriesPer100g": "130.00",
+      "proteinsPer100g": "2.70",
+      "carbohydratesPer100g": "28.00",
+      "fatsPer100g": "0.30",
+      "fiberPer100g": "0.40"
+    },
+    {
+      "name": "Poulet rôti",
+      "categoryName": "Viandes",
+      "source": "exemple",
+      "caloriesPer100g": "165.00",
+      "proteinsPer100g": "31.00",
+      "carbohydratesPer100g": "0.00",
+      "fatsPer100g": "3.60",
+      "fiberPer100g": "0.00"
+    },
+    {
+      "name": "Crème fraîche épaisse",
+      "categoryName": "Produits laitiers",
+      "source": "exemple",
+      "caloriesPer100g": "292.00",
+      "proteinsPer100g": "2.30",
+      "carbohydratesPer100g": "2.90",
+      "fatsPer100g": "30.00",
+      "fiberPer100g": "0.00"
+    },
+    {
+      "name": "Pêche jaune",
+      "categoryName": "Fruits",
+      "source": "exemple",
+      "caloriesPer100g": "39.00",
+      "proteinsPer100g": "0.90",
+      "carbohydratesPer100g": "9.50",
+      "fatsPer100g": "0.25",
+      "fiberPer100g": "1.50"
+    },
+    {
+      "name": "Bœuf haché 5%",
+      "categoryName": "Viandes",
+      "source": "exemple",
+      "caloriesPer100g": "137.00",
+      "proteinsPer100g": "21.00",
+      "carbohydratesPer100g": "0.00",
+      "fatsPer100g": "5.00",
+      "fiberPer100g": "0.00"
+    },
+    {
+      "name": "Riz au lait",
+      "categoryName": "Produits laitiers",
+      "source": "exemple",
+      "caloriesPer100g": "120.00",
+      "proteinsPer100g": "3.40",
+      "carbohydratesPer100g": "19.00",
+      "fatsPer100g": "3.00",
+      "fiberPer100g": "0.20"
+    }
+  ]
+}

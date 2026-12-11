@@ -3,6 +3,7 @@
 import { jest } from '@jest/globals';
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { HealthResponseDto } from './dto/health-response.dto.js';
+import type { LivenessResponseDto } from './dto/liveness-response.dto.js';
 import { HealthController } from './health.controller.js';
 import { HealthService } from './health.service.js';
 
@@ -15,7 +16,10 @@ import { HealthService } from './health.service.js';
  */
 describe('HealthController', () => {
   let controller: HealthController;
-  let healthServiceMock: { getHealth: ReturnType<typeof createGetHealthMock> };
+  let healthServiceMock: {
+    getHealth: ReturnType<typeof createGetHealthMock>;
+    getLiveness: ReturnType<typeof jest.fn<() => LivenessResponseDto>>;
+  };
 
   const expectedResponse: HealthResponseDto = {
     status: 'ok',
@@ -23,7 +27,16 @@ describe('HealthController', () => {
     version: '0.1.0',
     uptimeSeconds: 42,
     timestamp: '2026-12-07T18:30:00.000Z',
-    dependencies: { database: 'ok' },
+    dependencies: { database: 'ok', storage: 'ok' },
+  };
+
+  /** Reponse attendue de la sonde de VIE : aucune dependance. */
+  const expectedLiveness: LivenessResponseDto = {
+    status: 'ok',
+    service: 'smartnutri-backend',
+    version: '0.1.0',
+    uptimeSeconds: 42,
+    timestamp: '2026-12-07T18:30:00.000Z',
   };
 
   /** Fabrique le double de `HealthService.getHealth`, type de facon stricte. */
@@ -32,6 +45,7 @@ describe('HealthController', () => {
   beforeEach(async () => {
     healthServiceMock = {
       getHealth: createGetHealthMock().mockResolvedValue(expectedResponse),
+      getLiveness: jest.fn<() => LivenessResponseDto>().mockReturnValue(expectedLiveness),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -69,5 +83,25 @@ describe('HealthController', () => {
     });
 
     expect((await controller.getHealth()).status).toBe('error');
+  });
+
+  describe('sonde de VIE — GET /health/live', () => {
+    it('delegue au service et renvoie sa reponse sans la modifier', () => {
+      expect(controller.getLiveness()).toEqual(expectedLiveness);
+      expect(healthServiceMock.getLiveness).toHaveBeenCalledTimes(1);
+    });
+
+    it('ne consulte PAS la readiness', () => {
+      // Les deux sondes doivent rester independantes : si la route de vie
+      // appelait `getHealth`, une panne de base ferait redemarrer des
+      // instances saines.
+      controller.getLiveness();
+
+      expect(healthServiceMock.getHealth).not.toHaveBeenCalled();
+    });
+
+    it('ne renvoie aucun champ `dependencies`', () => {
+      expect(controller.getLiveness()).not.toHaveProperty('dependencies');
+    });
   });
 });

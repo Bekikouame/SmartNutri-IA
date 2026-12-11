@@ -32,6 +32,34 @@ describe('buildAppConfiguration', () => {
     DATABASE_LOGGING: false,
     DATABASE_POOL_MAX: 10,
     DATABASE_SSL: false,
+    JWT_SECRET: 'cle-de-test-unitaire-Kq7Zx92Lm4Pw8Rt1Vn6',
+    JWT_ACCESS_TTL_SECONDS: 900,
+    JWT_REFRESH_TTL_SECONDS: 2_592_000,
+    JWT_ISSUER: 'smartnutri-backend',
+    JWT_AUDIENCE: 'smartnutri-app',
+    STORAGE_ENDPOINT: 'http://localhost:9000',
+    STORAGE_REGION: 'us-east-1',
+    STORAGE_ACCESS_KEY: 'cle-unitaire',
+    STORAGE_SECRET_KEY: 'secret-de-stockage-unitaire-Jh3Bq81Ws5Yr2Mz7',
+    STORAGE_BUCKET: 'smartnutri-unitaire',
+    STORAGE_FORCE_PATH_STYLE: true,
+    STORAGE_URL_TTL_SECONDS: 300,
+    AI_ANALYSIS_TIMEOUT_MS: 15_000,
+    AI_SIMULATED_LATENCY_MS: 0,
+    RATE_LIMIT_TTL_SECONDS: 60,
+    RATE_LIMIT_MAX: 120,
+    RATE_LIMIT_AUTH_MAX: 10,
+    REMINDERS_ENABLED: false,
+    REMINDERS_SCAN_INTERVAL_MINUTES: 15,
+    REMINDERS_BATCH_MAX: 500,
+    REMINDER_HYDRATION_HOUR: 15,
+    REMINDER_MEAL_HOUR: 20,
+    REMINDER_ACTIVITY_HOUR: 18,
+    REMINDER_ACTIVITY_INACTIVE_DAYS: 3,
+    TRUST_PROXY_HOPS: 0,
+    EMAIL_VERIFICATION_TTL_SECONDS: 86_400,
+    APP_PUBLIC_BASE_URL: 'http://localhost:8080',
+    MAIL_FROM: 'ne-pas-repondre@smartnutri.test',
   };
 
   /**
@@ -72,7 +100,105 @@ describe('buildAppConfiguration', () => {
           poolMax: 10,
           ssl: false,
         },
+        auth: {
+          secret: 'cle-de-test-unitaire-Kq7Zx92Lm4Pw8Rt1Vn6',
+          accessTtlSeconds: 900,
+          refreshTtlSeconds: 2_592_000,
+          issuer: 'smartnutri-backend',
+          audience: 'smartnutri-app',
+          emailVerificationTtlSeconds: 86_400,
+        },
+        storage: {
+          endpoint: 'http://localhost:9000',
+          region: 'us-east-1',
+          accessKey: 'cle-unitaire',
+          secretKey: 'secret-de-stockage-unitaire-Jh3Bq81Ws5Yr2Mz7',
+          bucket: 'smartnutri-unitaire',
+          forcePathStyle: true,
+          urlTtlSeconds: 300,
+        },
+        ai: {
+          analysisTimeoutMs: 15_000,
+          simulatedLatencyMs: 0,
+        },
+        rateLimit: {
+          ttlSeconds: 60,
+          max: 120,
+          authMax: 10,
+        },
+        reminders: {
+          enabled: false,
+          scanIntervalMinutes: 15,
+          batchMax: 500,
+          hydrationHour: 15,
+          mealHour: 20,
+          activityHour: 18,
+          activityInactiveDays: 3,
+        },
+        mail: {
+          from: 'ne-pas-repondre@smartnutri.test',
+          publicBaseUrl: 'http://localhost:8080',
+        },
+        trustProxyHops: 0,
       });
+    });
+
+    it('expose le secret de signature uniquement sous auth.secret', () => {
+      const config = buildAppConfiguration(createConfigServiceStub(validatedEnvironment));
+
+      // Le secret ne doit figurer nulle part ailleurs dans l'objet de
+      // configuration : celui-ci est journalise en partie au demarrage, et
+      // serialise dans certains outils de diagnostic.
+      const serialise = JSON.stringify({ ...config, auth: undefined });
+
+      expect(serialise).not.toContain('cle-de-test-unitaire');
+      expect(config.auth.secret).toBe('cle-de-test-unitaire-Kq7Zx92Lm4Pw8Rt1Vn6');
+    });
+
+    it('expose la cle du stockage uniquement sous storage.secretKey', () => {
+      // Meme raisonnement que pour le secret des jetons, etendu a l'etape 7 :
+      // la cle secrete du stockage ouvre l'acces a TOUTES les photos de repas,
+      // qui sont des donnees personnelles (§9). Elle ne doit apparaitre nulle
+      // part ailleurs dans un objet qui est journalise en partie au demarrage.
+      const config = buildAppConfiguration(createConfigServiceStub(validatedEnvironment));
+
+      const serialise = JSON.stringify({ ...config, storage: undefined });
+
+      expect(serialise).not.toContain('secret-de-stockage-unitaire');
+      expect(config.storage.secretKey).toBe('secret-de-stockage-unitaire-Jh3Bq81Ws5Yr2Mz7');
+    });
+
+    it('regroupe les reglages du moteur sous ai, et nulle part ailleurs', () => {
+      // Le moteur n'a pas de secret, donc ce test ne protege pas une
+      // confidence : il protege la lisibilite de la configuration. Les deux
+      // valeurs servent la meme chose - borner une analyse - et les disperser
+      // ferait qu'on les reglerait sans voir leur rapport, par exemple une
+      // latence superieure au delai accorde.
+      const config = buildAppConfiguration(createConfigServiceStub(validatedEnvironment));
+
+      expect(config.ai).toEqual({ analysisTimeoutMs: 15_000, simulatedLatencyMs: 0 });
+      expect(config).not.toHaveProperty('analysisTimeoutMs');
+      expect(config).not.toHaveProperty('aiProvider');
+    });
+
+    it('regroupe les deux limites de debit sous rateLimit (etape 13)', () => {
+      // Les deux limites protegent des choses differentes - le serveur et les
+      // comptes - mais elles se reglent ensemble : separees, on en changerait
+      // une en croyant avoir change les deux.
+      const config = buildAppConfiguration(createConfigServiceStub(validatedEnvironment));
+
+      expect(config.rateLimit).toEqual({ ttlSeconds: 60, max: 120, authMax: 10 });
+      expect(config).not.toHaveProperty('rateLimitMax');
+    });
+
+    it('expose trustProxyHops a la racine, et non sous rateLimit', () => {
+      // La confiance aux mandataires n'est pas un reglage de limitation : elle
+      // determine l'adresse vue par TOUTE l'application, journaux compris. La
+      // ranger sous `rateLimit` ferait croire qu'elle n'agit que la.
+      const config = buildAppConfiguration(createConfigServiceStub(validatedEnvironment));
+
+      expect(config.trustProxyHops).toBe(0);
+      expect(config.rateLimit).not.toHaveProperty('trustProxyHops');
     });
 
     it('conserve TOUTES les origines CORS declarees', () => {

@@ -8,7 +8,11 @@ build/
 *.tsbuildinfo
 
 # Tests
-coverage/
+# `coverage*` et non `coverage/` : les rapports des etapes 9 a 13 sont ranges
+# dans coverage-etape9/, coverage-etape10/... Le motif sans joker les laissait
+# suivis par Git, et un `git add .` aurait verse des milliers de fichiers HTML
+# generes dans le depot.
+coverage*/
 .jest-cache/
 
 # Environnement — JAMAIS de .env reel dans Git
@@ -23,6 +27,23 @@ coverage/
 # a la suite de tests de fonctionner apres un clone et en CI.
 # Aucun secret reel ne doit y figurer.
 !.env.test
+
+# Referentiel Open Food Facts extrait de l'export de donnees (13,5 Mo).
+#
+# TROIS RAISONS de ne pas le versionner, et aucune n'est la taille seule :
+#  1. ce depot n'embarque AUCUN referentiel - c'est la doctrine posee a
+#     l'import du catalogue alimentaire, et `catalogue-exemple.json` n'est la
+#     que pour montrer le format ;
+#  2. les donnees sont sous licence ODbL : les redistribuer ici ferait porter
+#     au depot des obligations d'attribution et de partage a l'identique ;
+#  3. un fichier de 13,5 Mo reste dans l'historique Git POUR TOUJOURS, alors
+#     qu'il se regenere depuis l'export public.
+#
+# Le fichier reste sur le disque : il n'est pas supprime, il n'est pas suivi.
+# Sa provenance, sa date et sa methode d'extraction sont inscrites dans ses
+# propres champs `_source`, `_export`, `_recupere_le` et `_methode`, et la
+# methode est detaillee dans docs/decisions.md (D-026).
+catalogue-openfoodfacts.json
 
 # Logs
 logs/

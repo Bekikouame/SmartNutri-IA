@@ -92,9 +92,10 @@ describe('buildDataSourceOptions', () => {
       const migrations = options.migrations as unknown[];
       const entities = options.entities as unknown[];
 
-      // Les 20 tables du cahier des charges et la migration initiale.
-      expect(entities).toHaveLength(20);
-      expect(migrations).toHaveLength(1);
+      // Les 20 tables du cahier des charges, plus `refresh_tokens` ajoutee a
+      // l'etape 4, et les deux migrations.
+      expect(entities).toHaveLength(23);
+      expect(migrations).toHaveLength(6);
 
       // AUCUNE chaine de caracteres : un chemin avec jokers a produit deux
       // defauts silencieux a l'etape 3 - percent-encodage du nom de repertoire,

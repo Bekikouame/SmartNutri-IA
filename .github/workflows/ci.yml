@@ -1,0 +1,236 @@
+# =============================================================================
+# SmartNutri AI — integration continue du backend (etape 13)
+# -----------------------------------------------------------------------------
+# Ce qui est verifie a chaque poussee et a chaque pull request :
+#
+#   1. le formatage, le lint et les types ;
+#   2. la compilation ;
+#   3. les tests unitaires ;
+#   4. les tests de bout en bout, contre une VRAIE base PostgreSQL et un VRAI
+#      stockage compatible S3 ;
+#   5. les vulnerabilites connues des dependances ;
+#   6. la construction de l'image de production.
+#
+# AUCUN DEPLOIEMENT. Le cahier des charges est explicite : « Aucun deploiement
+# reel sans autorisation. » Aucun secret de production n'est donc utilise ici,
+# et aucune etape ne pousse d'image ni ne contacte d'hebergeur.
+#
+# POURQUOI LES TESTS NE SONT PAS MOQUES EN CI
+# La suite de bout en bout vaut precisement parce qu'elle parle a PostgreSQL et
+# au stockage. La remplacer par des doubles en CI reviendrait a verifier autre
+# chose que ce qui est verifie en local, et les divergences de SQL - celles qui
+# cassent en production - ne seraient jamais vues.
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Deux poussees rapprochees sur la meme branche : la premiere execution est
+# annulee. Sans cela, une file se forme et le resultat utile - celui du dernier
+# commit - arrive en dernier.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Lecture seule par defaut. Un jeton en ecriture n'est utile qu'a une etape qui
+# publie, et il n'y en a aucune.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Tous les scripts npm vivent dans backend/. Le declarer une fois evite un
+    # `cd` oublie, qui ferait echouer une etape pour une mauvaise raison.
+    working-directory: backend
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Verification complete : statique, unitaire, et bout en bout
+  # ---------------------------------------------------------------------------
+  verification:
+    name: Controles, tests unitaires et bout en bout
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      # Version epinglee a l'exact, comme dans compose.yaml : la CI doit
+      # tourner sur le meme PostgreSQL que le poste de developpement, sinon
+      # elle valide un comportement qui n'est pas celui livre. `uuidv7()` est
+      # native depuis la majeure 18, et le projet s'en sert.
+      postgres:
+        image: postgres:18.7-trixie
+        env:
+          POSTGRES_USER: smartnutri
+          POSTGRES_PASSWORD: smartnutri_local_dev
+          POSTGRES_DB: smartnutri_dev
+        ports:
+          - 5432:5432
+        # Le service doit etre reellement interrogeable avant la premiere
+        # etape : sans ce test de sante, les migrations partent parfois avant
+        # que PostgreSQL n'accepte les connexions, et l'echec est intermittent.
+        options: >-
+          --health-cmd "pg_isready -U smartnutri -d smartnutri_dev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      # Meme image que compose.yaml, et pour la meme raison : MinIO a ferme ses
+      # images publiques, celles de Bitnami archivees restent tirables
+      # anonymement. Voir D-018 - ce choix ne vaut QUE pour le developpement et
+      # la CI, jamais pour la production.
+      storage:
+        image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+        env:
+          MINIO_ROOT_USER: smartnutri
+          MINIO_ROOT_PASSWORD: smartnutri_local_dev_storage
+          MINIO_BROWSER: 'off'
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+
+      - name: Installer Node
+        uses: actions/setup-node@v4
+        with:
+          # La version vient de .nvmrc : une seule source de verite pour le
+          # poste de developpement, l'image Docker et la CI.
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Installer les dependances
+        # `npm ci` echoue si package.json et package-lock.json divergent.
+        # C'est voulu : une CI ne doit jamais choisir une version elle-meme.
+        run: npm ci
+
+      - name: Creer la base de TEST
+        # Le script docker/init/ n'est joue que par Docker Compose, a la
+        # premiere initialisation du volume. En CI, le service PostgreSQL ne
+        # cree que smartnutri_dev : la base de test doit l'etre a la main, avec
+        # les memes parametres de collation que le script local.
+        run: |
+          PGPASSWORD=smartnutri_local_dev psql -h localhost -U smartnutri -d smartnutri_dev \
+            -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE smartnutri_test WITH TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C';"
+
+      - name: Verifier le formatage
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Verifier les types
+        run: npm run typecheck
+
+      - name: Compiler
+        run: npm run build
+
+      - name: Appliquer les migrations sur la base de test
+        run: npm run migration:run:test
+
+      - name: Creer le seau du stockage de test
+        run: npm run storage:init:test
+
+      - name: Tests unitaires
+        run: npm test
+
+      - name: Tests de bout en bout
+        # `--runInBand` est deja dans le script : les suites partagent une base
+        # et se marcheraient dessus en parallele.
+        run: npm run test:e2e
+
+  # ---------------------------------------------------------------------------
+  # Vulnerabilites connues des dependances
+  # ---------------------------------------------------------------------------
+  audit:
+    name: Audit des dependances
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+
+      - name: Installer Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Dependances de PRODUCTION — bloquant des « high »
+        # `--omit=dev` cible ce qui tourne reellement en production. Une
+        # vulnerabilite dans ESLint n'a pas a bloquer une livraison ; une
+        # vulnerabilite dans le pilote PostgreSQL, si.
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Dependances de developpement — informatif
+        # `continue-on-error` : la chaine d'outils compte des centaines de
+        # paquets transitifs, et une alerte y arrive sans qu'il existe de
+        # correctif. Bloquer la CI pour cela conduirait a desactiver l'audit,
+        # donc a ne plus rien voir. Le resultat reste lisible dans le journal.
+        run: npm audit --audit-level=critical
+        continue-on-error: true
+
+  # ---------------------------------------------------------------------------
+  # Image de production : construite, jamais poussee
+  # ---------------------------------------------------------------------------
+  image:
+    name: Construction de l'image Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Inutile de construire une image a partir d'un code qui ne compile pas ou
+    # dont les tests echouent.
+    needs: verification
+
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+
+      - name: Preparer Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construire
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          # `push: false` est explicite : publier une image est un acte de
+          # deploiement, et le cahier des charges l'interdit sans autorisation.
+          push: false
+          load: true
+          tags: smartnutri-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verifier que l'image DEMARRE et refuse une configuration vide
+        # Une image qui se construit n'est pas une image qui tourne. Ce test
+        # verifie le contraire de ce qu'on attend d'habitude : sans
+        # configuration, le conteneur doit s'ARRETER avec un message explicite,
+        # et non demarrer sur des valeurs par defaut. C'est la garantie posee
+        # par src/config/validation.ts, verifiee ici sur l'image reelle.
+        run: |
+          set +e
+          sortie=$(docker run --rm smartnutri-backend:ci 2>&1)
+          code=$?
+          set -e
+          echo "$sortie"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::Le conteneur a demarre SANS configuration : la validation ne protege plus rien."
+            exit 1
+          fi
+          echo "$sortie" | grep -q "DATABASE_HOST" || {
+            echo "::error::L'arret n'indique pas la variable manquante."
+            exit 1
+          }

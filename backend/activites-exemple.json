@@ -1,0 +1,46 @@
+{
+  "_avertissement": "FICHIER D'EXEMPLE. Les six activites ci-dessous sont celles citees en exemple au §5.14 du cahier des charges. Leur classement en bandes d'intensite suit la classification ACSM (leger 1,6-2,9 MET / modere 3,0-5,9 MET / intense 6,0 MET et plus), mais il reste un classement de BANDE : il ne distingue pas une course a 8 km/h d'un sprint. Avant une mise en service, faites valider ce classement par une personne competente, ou fournissez un fichier derive du Compendium of Physical Activities.",
+  "_format": {
+    "activities": "name (unique, SENSIBLE A LA CASSE), category (texte libre), intensity (low | moderate | high), description facultative",
+    "intensity": "C'est l'ENTREE DU CALCUL DE CALORIES : low -> 2,5 MET, moderate -> 4,5 MET, high -> 7,0 MET. Un classement errone fausse les estimations de toutes les seances de cette activite, pour tous les utilisateurs.",
+    "idempotence": "relancer l'import avec le meme fichier ne cree aucun doublon ; la cle est name"
+  },
+  "activities": [
+    {
+      "name": "Marche",
+      "category": "cardio",
+      "intensity": "low",
+      "description": "Marche a allure normale, sur terrain plat."
+    },
+    {
+      "name": "Course",
+      "category": "cardio",
+      "intensity": "high",
+      "description": "Course a pied, allure soutenue."
+    },
+    {
+      "name": "Yoga",
+      "category": "souplesse",
+      "intensity": "low",
+      "description": "Postures et respiration, rythme lent."
+    },
+    {
+      "name": "Danse",
+      "category": "cardio",
+      "intensity": "moderate",
+      "description": "Danse en salle, rythme soutenu."
+    },
+    {
+      "name": "Vélo",
+      "category": "cardio",
+      "intensity": "moderate",
+      "description": "Velo de loisir, allure reguliere."
+    },
+    {
+      "name": "Fitness",
+      "category": "renforcement",
+      "intensity": "moderate",
+      "description": "Renforcement musculaire en salle."
+    }
+  ]
+}

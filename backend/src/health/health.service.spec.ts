@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { DataSource } from 'typeorm';
+import { StorageService } from '../modules/storage/storage.service.js';
 import { HEALTH_STATUSES } from './dto/health-response.dto.js';
 import { HealthService } from './health.service.js';
 
@@ -18,10 +19,12 @@ import { HealthService } from './health.service.js';
  * et `timestamp` changent a chaque execution.
  */
 describe('HealthService', () => {
-  /** Etat du double de base de donnees, ajustable par chaque test. */
+  /** Etat des doubles, ajustable par chaque test. */
   interface DataSourceStubState {
     isInitialized: boolean;
     behaviour: 'ok' | 'throws' | 'hangs';
+    /** Etat du stockage des images, sonde depuis l'etape 13. */
+    storageAccessible: boolean;
   }
 
   let state: DataSourceStubState;
@@ -51,11 +54,22 @@ describe('HealthService', () => {
       },
     }) as unknown as DataSource;
 
+  /**
+   * Double de `StorageService` : seule `verifierAcces` est utilisee par la
+   * sonde. Un double complet laisserait croire que la supervision depend de
+   * tout le stockage, alors qu'elle n'en interroge que la joignabilite.
+   */
+  const createStorageStub = (): StorageService =>
+    ({
+      verifierAcces: (): Promise<boolean> => Promise.resolve(state.storageAccessible),
+    }) as unknown as StorageService;
+
   const createService = async (): Promise<HealthService> => {
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         HealthService,
         { provide: getDataSourceToken(), useValue: createDataSourceStub() },
+        { provide: StorageService, useValue: createStorageStub() },
       ],
     }).compile();
 
@@ -65,7 +79,7 @@ describe('HealthService', () => {
   let service: HealthService;
 
   beforeEach(async () => {
-    state = { isInitialized: true, behaviour: 'ok' };
+    state = { isInitialized: true, behaviour: 'ok', storageAccessible: true };
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     service = await createService();
@@ -84,7 +98,7 @@ describe('HealthService', () => {
       const health = await service.getHealth();
 
       expect(health.status).toBe('ok');
-      expect(health.dependencies).toEqual({ database: 'ok' });
+      expect(health.dependencies).toEqual({ database: 'ok', storage: 'ok' });
     });
 
     it('renvoie tous les champs du contrat', async () => {
@@ -94,7 +108,7 @@ describe('HealthService', () => {
         version: expect.any(String),
         uptimeSeconds: expect.any(Number),
         timestamp: expect.any(String),
-        dependencies: { database: 'ok' },
+        dependencies: { database: 'ok', storage: 'ok' },
       });
     });
 
@@ -108,7 +122,7 @@ describe('HealthService', () => {
       state.behaviour = 'throws';
       const health = await service.getHealth();
 
-      expect(health.dependencies).toEqual({ database: 'error' });
+      expect(health.dependencies).toEqual({ database: 'error', storage: 'ok' });
       // La dependance la plus degradee determine l'etat global.
       expect(health.status).toBe('error');
     });
@@ -160,7 +174,7 @@ describe('HealthService', () => {
 
       const health = await service.getHealth();
 
-      expect(health.dependencies).toEqual({ database: 'error' });
+      expect(health.dependencies).toEqual({ database: 'error', storage: 'ok' });
       expect(health.status).toBe('error');
     }, 10_000);
   });
@@ -200,6 +214,69 @@ describe('HealthService', () => {
           process.env.npm_package_version = previous;
         }
       }
+    });
+  });
+
+  describe('stockage des images — sonde ajoutee a l’etape 13', () => {
+    it('renvoie « error » lorsque le seau est injoignable', async () => {
+      // Le §9 interdit de ranger les images dans PostgreSQL : le stockage est
+      // donc une dependance aussi necessaire que la base.
+      state.storageAccessible = false;
+      const health = await service.getHealth();
+
+      expect(health.dependencies).toEqual({ database: 'ok', storage: 'error' });
+      expect(health.status).toBe('error');
+    });
+
+    it('degrade l’etat global meme quand la base va bien', async () => {
+      // Sans cette sonde, l'orchestrateur declarait le service « pret » alors
+      // que tout envoi de photo echouait - exactement la panne qu'une sonde
+      // est censee empecher.
+      state.storageAccessible = false;
+
+      expect((await service.getHealth()).status).not.toBe('ok');
+    });
+
+    it('reste « ok » quand les deux dependances repondent', async () => {
+      expect((await service.getHealth()).status).toBe('ok');
+    });
+  });
+
+  describe('sonde de VIE — getLiveness', () => {
+    it('ne consulte AUCUNE dependance', async () => {
+      // Le test qui compte : avec la base ET le stockage en panne, la sonde de
+      // vie doit toujours repondre « ok ». Y brancher l'etat de la base ferait
+      // redemarrer en boucle des instances saines pendant une panne de
+      // PostgreSQL, ce qui allongerait la panne au lieu de la corriger.
+      state.behaviour = 'throws';
+      state.isInitialized = false;
+      state.storageAccessible = false;
+
+      expect(service.getLiveness().status).toBe('ok');
+      await expect(service.getHealth()).resolves.toMatchObject({ status: 'error' });
+    });
+
+    it('ne porte pas de champ `dependencies`', () => {
+      // Le contrat dit, par sa forme meme, que cette sonde ne connait aucune
+      // dependance : la montrer inviterait a y brancher le redemarrage.
+      expect(service.getLiveness()).not.toHaveProperty('dependencies');
+    });
+
+    it('renvoie les memes identite, version et uptime que la readiness', async () => {
+      const vie = service.getLiveness();
+      const pret = await service.getHealth();
+
+      expect(vie.service).toBe(pret.service);
+      expect(vie.version).toBe(pret.version);
+      expect(typeof vie.uptimeSeconds).toBe('number');
+      expect(Number.isInteger(vie.uptimeSeconds)).toBe(true);
+      expect(new Date(vie.timestamp).toISOString()).toBe(vie.timestamp);
+    });
+
+    it('est synchrone : aucune attente, donc aucune panne possible', () => {
+      // Une sonde de vie qui attendrait un reseau pourrait expirer alors que
+      // le processus est sain.
+      expect(service.getLiveness()).toBeDefined();
     });
   });
 

@@ -3,7 +3,8 @@
 # ---------------------------------------------------------------------------
 #   docker compose up -d        demarrer
 #   docker compose ps           etat des services
-#   docker compose logs -f db   journaux
+#   docker compose logs -f db   journaux de PostgreSQL
+#   docker compose logs -f storage   journaux du stockage S3
 #   docker compose down         arreter (les donnees sont CONSERVEES)
 #   docker compose down -v      arreter ET SUPPRIMER les donnees
 #
@@ -66,6 +67,65 @@ services:
         limits:
           memory: 1g
 
+  # =========================================================================
+  # Stockage des images de repas, compatible S3
+  # -------------------------------------------------------------------------
+  # Le §9 du cahier des charges impose : « Les images ne doivent pas etre
+  # stockees directement dans PostgreSQL. Utilise un service de stockage de
+  # fichiers independant, compatible avec S3. »
+  #
+  # POURQUOI CETTE IMAGE, ET NON `minio/minio`
+  #
+  # MinIO a ferme ses images publiques : `minio/minio` et
+  # `quay.io/minio/minio` repondent tous deux 401 sans authentification
+  # (verifie le 2026-12-08). Les images Bitnami ARCHIVEES du meme logiciel
+  # restent tirables anonymement, et c'est celle-ci.
+  #
+  # Consequence a connaitre : cette image est figee, elle ne recevra plus de
+  # correctif de securite. C'est acceptable pour un service de DEVELOPPEMENT
+  # local lie a 127.0.0.1, et ce n'est pas acceptable en production - l'etape
+  # 13 devra trancher entre un vrai S3 et un autre serveur compatible
+  # (Garage, SeaweedFS). Voir D-018.
+  #
+  # Le code applicatif, lui, n'a aucune dependance a MinIO : il parle S3 par
+  # le SDK AWS. Changer de fournisseur ne demande que des variables.
+  storage:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    container_name: smartnutri-storage
+    restart: unless-stopped
+
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-smartnutri}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-smartnutri_local_dev_storage}
+      # `MINIO_DEFAULT_BUCKETS` n'est volontairement PAS utilise : cette image
+      # ne contient pas le client `mc` dont ce mecanisme a besoin, donc la
+      # variable serait silencieusement ignoree - verifie. Les seaux sont
+      # crees par `npm run storage:init`, qui passe par le SDK S3.
+      MINIO_BROWSER: 'off'
+
+    ports:
+      # Comme la base : lie a 127.0.0.1, jamais a 0.0.0.0. Un bucket d'images
+      # de repas contient des donnees personnelles (§9).
+      - '127.0.0.1:${STORAGE_PORT:-9000}:9000'
+
+    volumes:
+      - storage-data:/bitnami/minio/data
+
+    healthcheck:
+      # Point de sante propre a MinIO. `curl` est present dans cette image.
+      test: ['CMD-SHELL', 'curl -sf http://127.0.0.1:9000/minio/health/live || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
 volumes:
   db-data:
     name: smartnutri-db-data
+  storage-data:
+    name: smartnutri-storage-data

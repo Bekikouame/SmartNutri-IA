@@ -105,8 +105,18 @@ export class MealItem {
   @Column({ name: 'fats', type: 'numeric', ...PRECISION_ABSOLUTE })
   public fats!: NumericString;
 
-  @Column({ name: 'fiber', type: 'numeric', ...PRECISION_ABSOLUTE })
-  public fiber!: NumericString;
+  /**
+   * Fibres de cette ligne, **facultatives** depuis le 2026-12-11.
+   *
+   * Elle est CALCULEE depuis `food_items.fiber_per_100g`, devenue facultative :
+   * `round(quantity_g / 100 * fiber_per_100g, 2)` rend `NULL` quand la source
+   * est `NULL`. Garder la colonne obligatoire aurait rendu impossible l'ajout
+   * de tout aliment sans fibre renseignee, avec une erreur 500 a la clef.
+   *
+   * `NULL` se lit « non renseignee », jamais « zero ».
+   */
+  @Column({ name: 'fiber', type: 'numeric', nullable: true, ...PRECISION_ABSOLUTE })
+  public fiber!: NumericString | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   public createdAt!: Date;

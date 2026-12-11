@@ -1,8 +1,11 @@
 import { Activity } from '../modules/activities/entities/activity.entity.js';
 import { ActivitySession } from '../modules/activities/entities/activity-session.entity.js';
+import { RefreshToken } from '../modules/auth/entities/refresh-token.entity.js';
 import { AiAnalysis } from '../modules/ai/entities/ai-analysis.entity.js';
 import { DetectedFood } from '../modules/ai/entities/detected-food.entity.js';
 import { FoodCategory } from '../modules/food/entities/food-category.entity.js';
+import { Allergen } from '../modules/food/entities/allergen.entity.js';
+import { FoodItemAllergen } from '../modules/food/entities/food-item-allergen.entity.js';
 import { FoodItem } from '../modules/food/entities/food-item.entity.js';
 import { Meal } from '../modules/meals/entities/meal.entity.js';
 import { MealImage } from '../modules/meals/entities/meal-image.entity.js';
@@ -59,6 +62,11 @@ export const ENTITIES = [
   // Module B — Catalogue alimentaire
   FoodCategory,
   FoodItem,
+  // Ajoutees par la migration « Allergenes » : la reference des 14 allergenes
+  // reglementaires, et la composition des fiches. Elles portent le projet a 23
+  // tables, avec l'accord du proprietaire du 2026-12-10.
+  Allergen,
+  FoodItemAllergen,
   // Module C — Gestion des repas
   Meal,
   MealItem,
@@ -77,4 +85,7 @@ export const ENTITIES = [
   DailySummary,
   // Module H — Notifications
   Notification,
+  // Hors des 20 tables du cahier des charges : ajout de l'etape 4, necessaire
+  // pour que la deconnexion puisse reellement revoquer un acces.
+  RefreshToken,
 ] as const;

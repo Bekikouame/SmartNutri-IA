@@ -66,6 +66,25 @@ describe('Structure du schema (integration) — etape 3', () => {
     'notifications',
   ] as const;
 
+  /**
+   * Tables ajoutees par le backend, hors §5.
+   *
+   * Elles sont listees A PART, et non ajoutees a TABLES_OFFICIELLES, parce que
+   * les deux listes n'ont pas le meme statut : le §9 interdit de toucher aux
+   * tables du cahier des charges, alors que celles-ci sont nos choix de mise en
+   * oeuvre. Les melanger ferait perdre cette frontiere.
+   *
+   * - refresh_tokens (etape 4) : voir D-015.
+   * - allergens, food_item_allergens (correction des allergenes, 2026-12-10) :
+   *   la reference des 14 allergenes du reglement (UE) 1169/2011 et la
+   *   composition des fiches. Elles corrigent un defaut de conception - le
+   *   nom d'un plat ne nomme pas ses ingredients - et ont ete autorisees
+   *   explicitement par le proprietaire du projet. Voir D-025.
+   */
+  const TABLES_TECHNIQUES = ['refresh_tokens', 'allergens', 'food_item_allergens'] as const;
+
+  const TOUTES_LES_TABLES = [...TABLES_OFFICIELLES, ...TABLES_TECHNIQUES];
+
   const TYPES_ENUM = [
     'user_status',
     'activity_level',
@@ -83,6 +102,12 @@ describe('Structure du schema (integration) — etape 3', () => {
     'recommendation_type',
     'recommendation_status',
     'notification_type',
+    // Etape 4, avec la table refresh_tokens.
+    'refresh_token_revocation_reason',
+    // Correction des allergenes : « contient » et « peut contenir ». Il n'y a
+    // volontairement PAS de valeur « absent » - elle finirait par etre lue
+    // comme une garantie d'innocuite, ce que le §9 interdit.
+    'allergen_presence',
   ] as const;
 
   describe('Migration', () => {
@@ -113,7 +138,17 @@ describe('Structure du schema (integration) — etape 3', () => {
       expect(rows[0]?.n).toBe('1');
     });
 
-    it('il y a exactement 20 tables metier, ni plus ni moins', async () => {
+    it.each(TABLES_TECHNIQUES)('la table technique %s existe', async (table) => {
+      const rows = await dataSource.query<{ n: string }[]>(
+        `SELECT count(*)::text AS n FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name = $1`,
+        [table],
+      );
+
+      expect(rows[0]?.n).toBe('1');
+    });
+
+    it('il y a exactement 23 tables, ni plus ni moins', async () => {
       // Le cahier des charges interdit de supprimer, fusionner ou renommer une
       // table sans accord. Compter protege aussi contre l'ajout silencieux
       // d'une table de travail oubliee en production.
@@ -124,7 +159,11 @@ describe('Structure du schema (integration) — etape 3', () => {
           ORDER BY table_name`,
       );
 
-      expect(rows.map((r) => r.table_name).sort()).toEqual([...TABLES_OFFICIELLES].sort());
+      // Ecrit avec 20 tables a l'etape 3. La 21e est arrivee a l'etape 4 : le
+      // test n'a pas ete affaibli, la liste attendue a ete etendue
+      // explicitement, de sorte qu'une 22e table non declaree le ferait
+      // echouer a son tour.
+      expect(rows.map((r) => r.table_name).sort()).toEqual([...TOUTES_LES_TABLES].sort());
     });
   });
 
@@ -158,12 +197,17 @@ describe('Structure du schema (integration) — etape 3', () => {
   });
 
   describe('OBJETS PRESENTS DANS LA MIGRATION SEULE', () => {
-    // Ces huit tests sont le garde-fou decrit en tete de fichier.
+    // Ce garde-fou est decrit en tete de fichier. Il a ete etendu a l'etape 6,
+    // qui ajoute une extension, une fonction et deux expressions d'index -
+    // toutes aussi invisibles pour `migration:generate` que les precedentes.
 
     it.each([
       ['users_email_lower_unique', 'lower(email)'],
       ['user_allergies_nom_unique', 'lower(allergy_name)'],
       ['food_items_name_source_unique', 'lower(name)'],
+      // Etape 6 : la source etait restee sensible a la casse, ce qui laissait
+      // le meme aliment exister deux fois dans le meme referentiel.
+      ['food_items_name_source_unique', 'lower(source)'],
     ])("l'index unique sur expression %s existe et porte %s", async (nom, expression) => {
       const rows = await dataSource.query<{ indexdef: string }[]>(
         `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1`,
@@ -183,14 +227,68 @@ describe('Structure du schema (integration) — etape 3', () => {
 
       expect(rows[0]?.indexdef).toContain('USING gin');
       expect(rows[0]?.indexdef).toContain('gin_trgm_ops');
+      // Etape 6 : l'index porte le nom SANS ACCENT, et non le nom brut. Sans
+      // cela, « creme » ne trouverait pas « Creme fraiche » - ce qui rend une
+      // recherche inutilisable dans un catalogue alimentaire francais.
+      expect(rows[0]?.indexdef).toContain('sans_accent(name)');
     });
 
-    it("l'extension pg_trgm est installee", async () => {
-      const rows = await dataSource.query<{ extname: string }[]>(
-        `SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'`,
+    it("l'index GIN des synonymes d'allergene existe", async () => {
+      // Ajoute par la migration « Allergenes », et invisible pour
+      // `migration:generate` comme les autres : une classe d'operateurs ne
+      // s'exprime pas en metadonnees TypeORM. Verifie par son nom, sinon une
+      // regeneration appliquee sans relecture le supprimerait - et la
+      // resolution d'un texte libre vers la reference ferait un parcours
+      // complet a chaque ecriture d'allergie.
+      const rows = await dataSource.query<{ indexdef: string }[]>(
+        `SELECT indexdef FROM pg_indexes
+          WHERE schemaname = 'public' AND indexname = 'idx_allergens_synonyms'`,
       );
 
       expect(rows).toHaveLength(1);
+      expect(rows[0]?.indexdef).toContain('USING gin');
+      expect(rows[0]?.indexdef).toContain('synonyms');
+    });
+
+    it.each(['pg_trgm', 'unaccent'])("l'extension %s est installee", async (extension) => {
+      const rows = await dataSource.query<{ extname: string }[]>(
+        `SELECT extname FROM pg_extension WHERE extname = $1`,
+        [extension],
+      );
+
+      expect(rows).toHaveLength(1);
+    });
+
+    it('la fonction sans_accent existe et est declaree IMMUTABLE', async () => {
+      // IMMUTABLE est indispensable : PostgreSQL refuse une expression d'index
+      // qui ne l'est pas. `unaccent` elle-meme est seulement STABLE, d'ou cette
+      // enveloppe. Si quelqu'un la recreait en STABLE, l'index deviendrait
+      // impossible a reconstruire - d'ou ce test.
+      const rows = await dataSource.query<{ volatilite: string }[]>(
+        `SELECT p.provolatile::text AS volatilite
+           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'sans_accent'`,
+      );
+
+      expect(rows).toHaveLength(1);
+      // 'i' = immutable, 's' = stable, 'v' = volatile.
+      expect(rows[0]?.volatilite).toBe('i');
+    });
+
+    it('sans_accent retire les accents, la ligature oe ET normalise l apostrophe', async () => {
+      const rows = await dataSource.query<{ resultat: string }[]>(
+        `SELECT sans_accent($1) AS resultat`,
+        ['Crème brûlée au bœuf, pêche à l’eau'],
+      );
+
+      // L'apostrophe typographique « ’ » devient une apostrophe droite « ' » :
+      // decouvert en executant ce test, le dictionnaire `unaccent` normalisant
+      // plus que les seuls accents. C'est un gain reel pour la recherche -
+      // personne ne tape « ’ » dans un champ de recherche, alors qu'un
+      // referentiel officiel l'utilise. L'assertion le fixe explicitement pour
+      // qu'une mise a jour du dictionnaire qui changerait ce comportement soit
+      // reperee.
+      expect(rows[0]?.resultat).toBe("Creme brulee au boeuf, peche a l'eau");
     });
 
     it('la cle etrangere composite de ai_analyses existe et cascade', async () => {
@@ -232,7 +330,7 @@ describe('Structure du schema (integration) — etape 3', () => {
   });
 
   describe('Index partiels', () => {
-    it('les cinq index partiels attendus sont presents, et eux seuls', async () => {
+    it('les six index partiels attendus sont presents, et eux seuls', async () => {
       const rows = await dataSource.query<{ indexname: string }[]>(
         `SELECT indexname FROM pg_indexes
           WHERE schemaname = 'public' AND indexdef LIKE '%WHERE%'
@@ -244,12 +342,15 @@ describe('Structure du schema (integration) — etape 3', () => {
         'idx_meals_en_attente',
         'idx_notifications_non_lues',
         'idx_recommendations_nouvelles',
+        // Etape 4 : les jetons revoques ou consommes restent en base comme
+        // trace, mais l'index ne porte que sur les jetons encore actifs.
+        'idx_refresh_tokens_actifs',
         'user_goals_un_seul_actif',
       ]);
     });
   });
 
-  describe('Conventions appliquees aux 20 tables', () => {
+  describe('Conventions appliquees a toutes les tables', () => {
     it('toutes les cles primaires sont des uuid par defaut uuidv7()', async () => {
       const rows = await dataSource.query<{ table_name: string; column_default: string }[]>(
         `SELECT c.table_name, c.column_default
@@ -259,7 +360,10 @@ describe('Structure du schema (integration) — etape 3', () => {
           ORDER BY c.table_name`,
       );
 
-      expect(rows).toHaveLength(20);
+      // La convention vaut pour TOUTES les tables, celles du cahier des
+      // charges comme celles que nous ajoutons : un identifiant qui ne serait
+      // pas ordonnable dans le temps casserait la pagination par curseur.
+      expect(rows).toHaveLength(TOUTES_LES_TABLES.length);
       for (const ligne of rows) {
         expect(ligne.column_default).toBe('uuidv7()');
       }
@@ -300,15 +404,18 @@ describe('Structure du schema (integration) — etape 3', () => {
       expect(rows).toEqual([]);
     });
 
-    it('les 21 cles etrangeres attendues sont declarees', async () => {
+    it('les 25 cles etrangeres attendues sont declarees', async () => {
       const rows = await dataSource.query<{ n: string }[]>(
         `SELECT count(*)::text AS n FROM pg_constraint c
             JOIN pg_namespace n ON n.oid = c.connamespace
           WHERE n.nspname = 'public' AND c.contype = 'f'`,
       );
 
-      // 20 cles simples + la cle composite de `ai_analyses`.
-      expect(rows[0]?.n).toBe('21');
+      // 20 cles simples + la cle composite de `ai_analyses` + celle de
+      // `refresh_tokens` ajoutee a l'etape 4 + les trois de la correction des
+      // allergenes : les deux de `food_item_allergens` et celle que
+      // `user_allergies` porte desormais vers la reference.
+      expect(rows[0]?.n).toBe('25');
     });
 
     it('la politique de suppression de chaque cle etrangere est celle du modele', async () => {
@@ -353,6 +460,9 @@ describe('Structure du schema (integration) — etape 3', () => {
         'fk_meal_images_meal',
         'fk_detected_foods_analysis',
         'ai_analyses_image_coherente',
+        // Etape 4 : sans cette cascade, des empreintes de jetons
+        // survivraient a l'effacement de leur proprietaire.
+        'fk_refresh_tokens_user',
       ]) {
         expect(politique[contrainte]).toBe('CASCADE');
       }

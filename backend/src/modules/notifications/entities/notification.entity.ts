@@ -15,15 +15,23 @@ import { NOTIFICATION_TYPE_ENUM_NAME, NotificationType } from '../notifications.
  * push (etape 12) se fera dans une table dediee aux appareils, sans toucher
  * celle-ci.
  *
- * ## Envoi conditionne par deux verrous independants
+ * ## UN VERROU A L'ECRITURE, UN AUTRE LE JOUR DE L'ENVOI PUSH
  *
- * Avant d'ecrire une ligne ici, l'etape 12 devra verifier :
+ * Ce commentaire annoncait a l'etape 3 que deux verrous conditionneraient
+ * l'ecriture : la preference `user_settings.notifications_enabled` et le
+ * consentement `push_notifications`. L'etape 12 n'en a retenu qu'un, et le dit
+ * ici plutot que de laisser le code contredire sa documentation.
  *
- *  1. `user_settings.notifications_enabled` - la preference, revocable ;
- *  2. le consentement `push_notifications` courant dans `user_consents` -
- *     l'acte juridique horodate.
+ *  1. **`user_settings.notifications_enabled`** conditionne l'ecriture d'une
+ *     ligne. C'est la preference, revocable a tout moment.
+ *  2. **Le consentement `push_notifications`** conditionnera l'**envoi push**
+ *     vers un appareil, le jour ou cet envoi existera. Il ne conditionne pas
+ *     l'ecriture : une notification interne, affichee dans l'application quand
+ *     l'utilisateur l'ouvre, est une partie du service rendu - l'exiger
+ *     priverait tout compte neuf de « votre analyse est terminee », sans que
+ *     rien le lui dise.
  *
- * Les deux sont necessaires. La preference ne remplace pas le consentement.
+ * Le raisonnement complet est dans `NotificationsService` et dans D-023.
  */
 @Entity({ name: 'notifications' })
 /**

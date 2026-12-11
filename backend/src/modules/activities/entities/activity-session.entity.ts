@@ -20,6 +20,11 @@ import { Activity } from './activity.entity.js';
  * vide est preferable a inventer un chiffre.
  */
 @Entity({ name: 'activity_sessions' })
+// Memes bornes que `weight_records.weight_kg` : c'est de la que la valeur vient.
+@Check(
+  'ck_activity_sessions_weight_used',
+  'weight_kg_used IS NULL OR (weight_kg_used >= 20 AND weight_kg_used <= 500)',
+)
 // Requete de l'ecran d'historique d'activite. Declare croissant : PostgreSQL
 // parcourt l'index en sens inverse pour servir un `ORDER BY performed_at DESC`.
 @Index('idx_activity_sessions_user_date', ['userId', 'performedAt'])
@@ -72,6 +77,23 @@ export class ActivitySession {
 
   @Column({ name: 'notes', type: 'text', nullable: true })
   public notes!: string | null;
+
+  /**
+   * Poids retenu pour l'estimation, ou `null`.
+   *
+   * ## POURQUOI CONSERVER UNE VALEUR QU'ON POURRAIT RECALCULER
+   *
+   * Parce qu'on ne peut PAS la recalculer. L'estimation est une photographie :
+   * elle utilise le releve de poids le plus proche de la seance **au moment du
+   * calcul**, et un nouveau releve change ce voisinage. Sans cette colonne,
+   * `calories_burned_estimated` etait un chiffre inverifiable.
+   *
+   * `null` exactement quand l'estimation est `null` : aucun poids n'etait
+   * connu. La colonne distingue donc « estime avec 70 kg » de « estimation
+   * impossible », ce que l'absence d'estimation seule ne disait pas.
+   */
+  @Column({ name: 'weight_kg_used', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  public weightKgUsed!: NumericString | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   public createdAt!: Date;

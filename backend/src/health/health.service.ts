@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { StorageService } from '../modules/storage/storage.service.js';
 import { HealthResponseDto, type HealthStatus } from './dto/health-response.dto.js';
+import type { LivenessResponseDto } from './dto/liveness-response.dto.js';
 
 /** Nom du service tel qu'il apparait dans la reponse de supervision. */
 const SERVICE_NAME = 'smartnutri-backend';
@@ -68,17 +70,51 @@ const APPLICATION_VERSION = readApplicationVersion();
  * ROLE
  * Construire l'etat de sante du backend et de ses dependances externes.
  *
- * EVOLUTION PREVUE
- * `checkDependencies` est le point d'extension unique. PostgreSQL y est
- * verifie depuis l'etape 2 ; le stockage des images s'y ajoutera a l'etape 7,
- * et la joignabilite du service IA a l'etape 8. La regle d'agregation n'aura
- * pas a changer.
+ * DEUX SONDES, ET ELLES NE DISENT PAS LA MEME CHOSE
+ *
+ * | Sonde | Verifie | Ce qu'un echec doit declencher |
+ * |---|---|---|
+ * | `getHealth` (readiness) | PostgreSQL ET le stockage | retirer l'instance du trafic |
+ * | `getLiveness` (liveness) | que le processus repond | redemarrer l'instance |
+ *
+ * La distinction, posee a l'etape 13, n'est pas cosmetique : brancher une
+ * sonde de VIE sur une verification de la base fait redemarrer en boucle
+ * toutes les instances pendant une panne de PostgreSQL - alors qu'elles sont
+ * saines et qu'elles repartiront seules des que la base reviendra. Le
+ * redemarrage, lui, vide les pools et allonge la panne.
+ *
+ * Le service IA n'est pas sonde : il n'existe pas de moteur reel a joindre,
+ * la simulation vit dans le processus. Inventer une sonde pour elle
+ * repondrait « ok » sans rien prouver.
  */
 @Injectable()
 export class HealthService {
   private readonly logger = new Logger(HealthService.name);
 
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly storage: StorageService,
+  ) {}
+
+  /**
+   * Repond si le processus est vivant, sans toucher a aucune dependance.
+   *
+   * @returns l'etat du processus et sa duree de fonctionnement
+   *
+   * Volontairement sans acces reseau ni requete : c'est ce qui la rend
+   * utilisable comme sonde de VIE. Si cette methode repond, le processus Node
+   * tourne et sa boucle d'evenements n'est pas bloquee - ce qui est
+   * exactement la question a laquelle une sonde de vie doit repondre.
+   */
+  public getLiveness(): LivenessResponseDto {
+    return {
+      status: 'ok',
+      service: SERVICE_NAME,
+      version: APPLICATION_VERSION,
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+    };
+  }
 
   /**
    * Construit l'etat de sante courant du service.
@@ -114,9 +150,23 @@ export class HealthService {
    * dans le temps de la plus lente, et non dans la somme des temps.
    */
   private async checkDependencies(): Promise<Record<string, HealthStatus>> {
-    const [database] = await Promise.all([this.checkDatabase()]);
+    const [database, storage] = await Promise.all([this.checkDatabase(), this.checkStorage()]);
 
-    return { database };
+    return { database, storage };
+  }
+
+  /**
+   * Verifie que le stockage des images repond et que le seau existe.
+   *
+   * @returns `ok` si le seau est joignable, `error` sinon
+   *
+   * Le §9 interdit de ranger les images dans PostgreSQL : le stockage est donc
+   * une dependance aussi necessaire que la base. Un service qui se declare
+   * pret alors que le seau est injoignable accepte des repas, lance des
+   * analyses, et echoue a la seule etape qui compte - le depot de la photo.
+   */
+  private async checkStorage(): Promise<HealthStatus> {
+    return (await this.storage.verifierAcces()) ? 'ok' : 'error';
   }
 
   /**

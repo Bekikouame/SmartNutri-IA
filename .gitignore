@@ -18,6 +18,12 @@
 # Seuls les .env.example (sans valeur sensible) sont versionnes.
 .env
 .env.*
+
+# Rapports de couverture, ou qu'ils soient produits. Un rapport est un
+# artefact : il se regenere en une commande, et il peut compter des milliers de
+# fichiers HTML. Le motif porte le joker parce que les rapports des etapes 9 a
+# 13 sont ranges dans coverage-etape9/, coverage-etape10/, etc.
+coverage*/
 !.env.example
 *.pem
 *.key

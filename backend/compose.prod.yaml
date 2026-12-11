@@ -1,0 +1,204 @@
+# =============================================================================
+# SmartNutri AI — backend : execution de PRODUCTION
+# -----------------------------------------------------------------------------
+#   docker compose --env-file /dev/null -f compose.prod.yaml run --rm migrations
+#   docker compose --env-file /dev/null -f compose.prod.yaml up -d api
+#
+# ## `--env-file /dev/null` N'EST PAS UNE PRECAUTION DECORATIVE
+#
+# Docker Compose lit AUTOMATIQUEMENT le fichier `.env` du dossier courant pour
+# resoudre les `${VARIABLE}`. Mesure sur ce fichier meme, depuis le dossier
+# backend d'un poste de developpement :
+#
+#     docker compose -f compose.prod.yaml config
+#       -> DATABASE_HOST: localhost
+#       -> SWAGGER_ENABLED: "true"
+#
+# Autrement dit : sans cette option, une « execution de production » part sur
+# la base locale du developpeur et publie la documentation de l'API, sans
+# qu'aucun refus ne se declenche - les `${VAR:?}` sont satisfaits par le
+# `.env`. Avec l'option, Compose refuse et nomme chaque variable manquante.
+#
+# AUCUN DEPLOIEMENT N'EST FAIT PAR CE FICHIER. Il decrit comment l'image doit
+# tourner ; le declencher est une decision du proprietaire du projet, et le
+# cahier des charges est explicite : « Aucun deploiement reel sans
+# autorisation. »
+#
+# ## CE QUE CE FICHIER NE CONTIENT PAS, ET POURQUOI
+#
+# **Aucune valeur par defaut, aucun secret.** Chaque variable critique est
+# ecrite `${VARIABLE:?message}` : Compose REFUSE de demarrer si elle est
+# absente - a condition de l'invoquer avec `--env-file /dev/null`, voir
+# ci-dessus. Une valeur par defaut serait pire qu'une absence : elle ferait
+# demarrer la production sur la configuration de quelqu'un d'autre.
+#
+# **Aucune base de donnees.** PostgreSQL n'est pas un service ici. Une base de
+# production demande des sauvegardes verifiees, une restauration eprouvee, un
+# chiffrement au repos et une montee de version planifiee : un conteneur a
+# cote de l'application ne donne rien de tout cela, et donne l'illusion du
+# contraire. `DATABASE_HOST` doit viser une base geree, ou une base installee
+# et sauvegardee separement.
+#
+# **Aucun stockage S3.** Pour la meme raison, et une de plus : l'image MinIO
+# utilisee en developpement est une archive Bitnami qui ne recoit plus de
+# correctif de securite (voir D-018 et compose.yaml). Elle ne doit pas tourner
+# en production. `STORAGE_ENDPOINT` doit viser un vrai S3, ou un serveur
+# compatible maintenu.
+#
+# Reste donc l'application, et la commande de migration.
+# =============================================================================
+
+name: smartnutri-prod
+
+# -----------------------------------------------------------------------------
+# Configuration commune aux deux services
+# -----------------------------------------------------------------------------
+# Les deux parlent a la meme base et au meme stockage : dupliquer la liste
+# ferait divergir la migration et l'application, ce qui est exactement le genre
+# d'ecart qui se decouvre apres la migration.
+x-environnement-commun: &environnement-commun
+  NODE_ENV: production
+
+  DATABASE_HOST: ${DATABASE_HOST:?hote PostgreSQL requis}
+  DATABASE_PORT: ${DATABASE_PORT:-5432}
+  DATABASE_USER: ${DATABASE_USER:?utilisateur PostgreSQL requis}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:?mot de passe PostgreSQL requis}
+  DATABASE_NAME: ${DATABASE_NAME:?nom de la base requis}
+  # Obligatoirement true en production : l'application refuse de demarrer
+  # autrement. Repete ici pour que l'intention soit lisible sans ouvrir le code.
+  DATABASE_SSL: ${DATABASE_SSL:-true}
+  DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+  DATABASE_LOGGING: 'false'
+
+  JWT_SECRET: ${JWT_SECRET:?secret de signature requis - openssl rand -base64 48}
+  JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+  JWT_REFRESH_TTL_SECONDS: ${JWT_REFRESH_TTL_SECONDS:-2592000}
+  JWT_ISSUER: ${JWT_ISSUER:-smartnutri-backend}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-smartnutri-app}
+
+  STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:?point d'entree S3 requis, en https}
+  STORAGE_REGION: ${STORAGE_REGION:?region S3 requise}
+  STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?cle d'acces S3 requise}
+  STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?cle secrete S3 requise}
+  STORAGE_BUCKET: ${STORAGE_BUCKET:?nom du seau requis}
+  # false pour AWS S3, qui prefere le sous-domaine ; true pour un serveur
+  # compatible qui attend http://hote/seau/cle.
+  STORAGE_FORCE_PATH_STYLE: ${STORAGE_FORCE_PATH_STYLE:-false}
+  STORAGE_URL_TTL_SECONDS: ${STORAGE_URL_TTL_SECONDS:-300}
+
+services:
+  # ---------------------------------------------------------------------------
+  # L'API
+  # ---------------------------------------------------------------------------
+  api:
+    image: ${IMAGE:-smartnutri-backend:local}
+    restart: unless-stopped
+
+    environment:
+      <<: *environnement-commun
+
+      PORT: 3000
+      # 0.0.0.0 dans un conteneur : l'ecoute doit etre joignable depuis
+      # l'exterieur du conteneur, l'isolation venant du reseau Docker et du
+      # repartiteur, pas de l'interface d'ecoute.
+      HOST: 0.0.0.0
+
+      CORS_ORIGINS: ${CORS_ORIGINS:?origines autorisees requises - jamais *}
+      # La documentation expose la carte complete de l'API. Rien n'y est
+      # accessible sans jeton, mais il n'y a aucune raison de l'offrir.
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-log}
+
+      # 1 par defaut : l'application est supposee derriere un repartiteur ou un
+      # reverse proxy. A 0, toutes les requetes partageraient l'adresse du
+      # repartiteur et la limitation de debit compterait tous les utilisateurs
+      # ensemble. Voir docs/securite.md.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      RATE_LIMIT_TTL_SECONDS: ${RATE_LIMIT_TTL_SECONDS:-60}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+      RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-10}
+
+      AI_ANALYSIS_TIMEOUT_MS: ${AI_ANALYSIS_TIMEOUT_MS:-15000}
+      AI_SIMULATED_LATENCY_MS: '0'
+
+    ports:
+      # Lie a la boucle locale : c'est le repartiteur ou le reverse proxy de
+      # l'hote qui termine TLS et publie le service. Exposer 0.0.0.0:3000
+      # offrirait l'API en clair sur le reseau.
+      - '127.0.0.1:${PORT_PUBLIE:-3000}:3000'
+
+    # --- Durcissement du conteneur -------------------------------------------
+    # Le processus n'ecrit rien sur son disque : ni journal, ni fichier
+    # temporaire, ni telechargement. Un systeme de fichiers en lecture seule
+    # retire donc une capacite dont il n'a pas besoin, et avec elle le depot
+    # d'un binaire par qui obtiendrait une execution de commande.
+    read_only: true
+    # /tmp reste necessaire : Node y ecrit a l'occasion. En memoire, non
+    # executable, et perdu a chaque redemarrage.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      # Interdit tout gain de privilege par un binaire setuid.
+      - no-new-privileges:true
+    cap_drop:
+      # Aucune capacite Linux n'est utile : le port 3000 est non privilegie et
+      # l'utilisateur `node` n'administre rien.
+      - ALL
+
+    # La sonde est declaree dans l'image (route de VIE, pas de disponibilite).
+    # La readiness est l'affaire du repartiteur, qui doit interroger
+    # /api/v1/health et retirer l'instance du trafic sans la redemarrer.
+
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+        reservations:
+          memory: 256m
+
+    logging:
+      driver: json-file
+      options:
+        # Sans borne, les journaux remplissent le disque de l'hote, et c'est la
+        # base de donnees qui tombe la premiere.
+        max-size: '10m'
+        max-file: '5'
+
+  # ---------------------------------------------------------------------------
+  # Migrations : une commande, pas un service
+  # ---------------------------------------------------------------------------
+  # `profiles` la retire de `docker compose up` : elle ne se lance qu'avec
+  # `run --rm migrations`.
+  #
+  # POURQUOI LES MIGRATIONS NE SONT PAS JOUEES AU DEMARRAGE DE L'API
+  #
+  # Avec deux instances ou plus, chacune tenterait de migrer en meme temps : au
+  # mieux l'une attend un verrou, au pire deux migrations concurrentes laissent
+  # le schema dans un etat qu'aucune version du code n'attend. Et un echec de
+  # migration empecherait l'application de demarrer, donc de servir, alors que
+  # l'ancienne version fonctionnait.
+  #
+  # La migration est donc une etape explicite, AVANT la bascule de version, et
+  # son resultat se lit avant de continuer.
+  migrations:
+    image: ${IMAGE:-smartnutri-backend:local}
+    profiles: ['migrations']
+    restart: 'no'
+    environment:
+      <<: *environnement-commun
+      # Valeurs sans objet pour une commande qui n'ecoute pas, mais exigees par
+      # la validation de l'environnement : elle refuse de demarrer sur une
+      # configuration incomplete, et c'est voulu.
+      PORT: 3000
+      HOST: 127.0.0.1
+      CORS_ORIGINS: ${CORS_ORIGINS:?origines autorisees requises - jamais *}
+      SWAGGER_ENABLED: 'false'
+      LOG_LEVEL: ${LOG_LEVEL:-log}
+    command: ['npm', 'run', 'migration:run:dist']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

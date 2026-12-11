@@ -357,16 +357,101 @@ describe('Contraintes et relations (integration) — etape 3', () => {
     it('la cascade atteint aussi les tables petites-filles du repas', async () => {
       const utilisateur = await creerCompteComplet();
 
+      // Les identifiants sont releves AVANT la suppression : apres, plus rien
+      // ne permettrait de retrouver ces lignes, puisque le repas qui y menait
+      // aura disparu.
+      const identifiants = async (requete: string): Promise<string[]> => {
+        const resultat = await lignes<{ id: string }>(requete, [utilisateur]);
+        return resultat.map((ligne) => ligne.id);
+      };
+
+      const avant = {
+        items: await identifiants(
+          `SELECT mi.id FROM meal_items mi
+             JOIN meals m ON m.id = mi.meal_id
+            WHERE m.user_id = $1`,
+        ),
+        images: await identifiants(
+          `SELECT img.id FROM meal_images img
+             JOIN meals m ON m.id = img.meal_id
+            WHERE m.user_id = $1`,
+        ),
+        analyses: await identifiants(
+          `SELECT a.id FROM ai_analyses a
+             JOIN meals m ON m.id = a.meal_id
+            WHERE m.user_id = $1`,
+        ),
+        detections: await identifiants(
+          `SELECT df.id FROM detected_foods df
+             JOIN ai_analyses a ON a.id = df.analysis_id
+             JOIN meals m ON m.id = a.meal_id
+            WHERE m.user_id = $1`,
+        ),
+      };
+
       await runner.query(`SET LOCAL smartnutri.effacement_compte = 'on'`);
       await runner.query(`DELETE FROM users WHERE id = $1`, [utilisateur]);
 
       // Ces quatre tables n'ont pas de `user_id` : elles ne sont atteintes que
       // par la chaine users -> meals -> meal_images -> ai_analyses ->
       // detected_foods. Un maillon manquant laisserait des donnees orphelines.
-      expect(await nombre(`SELECT count(*) FROM meal_items`)).toBe(0);
-      expect(await nombre(`SELECT count(*) FROM meal_images`)).toBe(0);
-      expect(await nombre(`SELECT count(*) FROM ai_analyses`)).toBe(0);
-      expect(await nombre(`SELECT count(*) FROM detected_foods`)).toBe(0);
+      //
+      // ASSERTION REECRITE A L'ETAPE 7, EN DEUX TEMPS
+      //
+      // Elle comptait la TOTALITE de chaque table, ce qui fonctionnait tant
+      // qu'aucune autre suite ne creait de repas. La suite de l'etape 7 en
+      // cree, et ce test est devenu rouge sur 44 lignes qui ne le concernaient
+      // pas.
+      //
+      // Le remplacer par un comptage filtre sur le compte efface - la premiere
+      // idee, et une REGRESSION - est le piege a eviter ici : apres la
+      // suppression, le repas n'existe plus, donc toute jointure qui passe par
+      // lui rend zero MEME SI les lignes filles sont restees. Le comptage
+      // global, lui, les aurait vues.
+      //
+      // Deux assertions sont donc posees, et chacune couvre ce que l'autre ne
+      // voit pas :
+      //
+      //  1. les lignes relevees AVANT la suppression ont disparu, interrogees
+      //     par leur propre identifiant - sans passer par le repas ;
+      //  2. aucune ligne ORPHELINE n'existe dans ces tables, quel que soit le
+      //     compte qui l'a creee. C'est ce que le comptage global cherchait a
+      //     dire, exprime d'une facon qui ne depend plus de ce que les autres
+      //     suites laissent en base.
+      expect(avant.items.length).toBeGreaterThan(0);
+      expect(avant.images.length).toBeGreaterThan(0);
+      expect(avant.analyses.length).toBeGreaterThan(0);
+      expect(avant.detections.length).toBeGreaterThan(0);
+
+      for (const [table, liste] of [
+        ['meal_items', avant.items],
+        ['meal_images', avant.images],
+        ['ai_analyses', avant.analyses],
+        ['detected_foods', avant.detections],
+      ] as const) {
+        expect(
+          await nombre(`SELECT count(*) FROM ${table} WHERE id = ANY($1::uuid[])`, [liste]),
+        ).toBe(0);
+      }
+
+      // Aucun orphelin, dans aucune des quatre tables. Si une cle etrangere
+      // venait a manquer, la suppression du parent laisserait ici une ligne
+      // dont le parent est introuvable - et c'est le seul moyen de le voir.
+      for (const [enfant, colonne, parent] of [
+        ['meal_items', 'meal_id', 'meals'],
+        ['meal_images', 'meal_id', 'meals'],
+        ['ai_analyses', 'meal_id', 'meals'],
+        ['detected_foods', 'analysis_id', 'ai_analyses'],
+      ] as const) {
+        expect(
+          await nombre(
+            `SELECT count(*) FROM ${enfant} e
+              WHERE NOT EXISTS (SELECT 1 FROM ${parent} p WHERE p.id = e.${colonne})`,
+          ),
+        ).toBe(0);
+      }
+
+      expect(await nombre(`SELECT count(*) FROM meals WHERE user_id = $1`, [utilisateur])).toBe(0);
     });
 
     it("le drapeau ne survit pas a la transaction qui l'a pose", async () => {
@@ -776,21 +861,35 @@ describe('Contraintes et relations (integration) — etape 3', () => {
       expect(erreur.contrainte).toBe('food_items_name_source_unique');
     });
 
-    it('la SOURCE, elle, reste sensible a la casse', async () => {
-      // Consequence directe de `UNIQUE (lower(name), source)` : seul le nom est
-      // replie. « CIQUAL » et « ciqual » comptent donc pour deux referentiels
-      // distincts. Ce test ne valide pas ce comportement comme souhaitable : il
-      // le DOCUMENTE, pour que la normalisation des sources a l'etape 6 soit un
-      // choix explicite et non une decouverte.
+    it('la SOURCE est elle aussi insensible a la casse — DEFAUT CORRIGE A L ETAPE 6', async () => {
+      // CE TEST A ETE INVERSE, ET NON SUPPRIME.
+      //
+      // A l'etape 3, `UNIQUE (lower(name), source)` ne repliait que le nom :
+      // « CIQUAL » et « ciqual » comptaient pour deux referentiels distincts,
+      // et le meme aliment pouvait donc exister deux fois dans le meme
+      // referentiel - exactement ce que la contrainte devait empecher. Ce test
+      // DOCUMENTAIT alors le defaut, en affirmant que deux lignes etaient
+      // creees.
+      //
+      // La migration `CatalogueRecherche` refait l'index avec
+      // `lower(source)`. L'assertion est donc inversee : la seconde insertion
+      // doit maintenant etre REFUSEE.
       const categorie = await creerCategorie();
       const nom = `Poulet roti ${compteur}`;
 
       await creerAliment(categorie, { nom, source: 'CIQUAL' });
-      await creerAliment(categorie, { nom, source: 'ciqual' });
+      const erreur = await refuse(
+        `INSERT INTO food_items
+           (category_id, name, calories_per_100g, proteins_per_100g,
+            carbohydrates_per_100g, fats_per_100g, fiber_per_100g, source)
+         VALUES ($1, $2, 100, 10, 10, 10, 1, 'ciqual')`,
+        [categorie, nom],
+      );
 
+      expect(erreur.contrainte).toBe('food_items_name_source_unique');
       expect(
         await nombre(`SELECT count(*) FROM food_items WHERE lower(name) = lower($1)`, [nom]),
-      ).toBe(2);
+      ).toBe(1);
     });
   });
 
@@ -998,6 +1097,81 @@ describe('Contraintes et relations (integration) — etape 3', () => {
   });
 
   // ==========================================================================
+  describe('FIBRE FACULTATIVE — ce que les CHECK acceptent, et ce qu’ils refusent', () => {
+    // Migration « FibreFacultative » du 2026-12-11. Les deux CHECK existants
+    // n'ont PAS ete touches : en SQL, une contrainte CHECK est satisfaite
+    // quand elle s'evalue a NULL. Ces tests verifient que c'est bien le cas en
+    // pratique - une colonne rendue nullable dont le CHECK refuserait NULL
+    // serait inutilisable, et le defaut ne se verrait qu'au premier import.
+    //
+    // Les requetes passent par les outils de cette suite, et non par
+    // `dataSource` : tout s'execute dans UNE transaction a points de reprise,
+    // et une ecriture faite en dehors ne verrait pas les lignes creees ici.
+
+    it('accepte une fiche SANS fibre renseignee', async () => {
+      const categorie = await creerCategorie();
+
+      const fibre = await valeur<string | null>(
+        `INSERT INTO food_items (category_id, name, source, calories_per_100g,
+                                 proteins_per_100g, carbohydrates_per_100g,
+                                 fats_per_100g, fiber_per_100g)
+              VALUES ($1, $2, 'openfoodfacts', 239, 27.30, 0, 3.57, NULL)
+           RETURNING fiber_per_100g`,
+        [categorie, `sans-fibre-${Math.random().toString(36).slice(2)}`],
+      );
+
+      expect(fibre).toBeNull();
+    });
+
+    it('refuse toujours une fibre NEGATIVE sur une fiche', async () => {
+      // Rendre une colonne facultative ne doit pas la rendre libre.
+      const categorie = await creerCategorie();
+
+      const erreur = await refuse(
+        `INSERT INTO food_items (category_id, name, source, calories_per_100g,
+                                 proteins_per_100g, carbohydrates_per_100g,
+                                 fats_per_100g, fiber_per_100g)
+              VALUES ($1, $2, 'openfoodfacts', 239, 27.30, 0, 3.57, -1)`,
+        [categorie, `fibre-negative-${Math.random().toString(36).slice(2)}`],
+      );
+
+      expect(erreur.contrainte).toBe('ck_food_items_fiber');
+    });
+
+    it('accepte une ligne de repas SANS fibre', async () => {
+      const utilisateur = await creerUtilisateur();
+      const categorie = await creerCategorie();
+      const aliment = await creerAliment(categorie);
+      const repas = await creerRepas(utilisateur);
+
+      const fibre = await valeur<string | null>(
+        `INSERT INTO meal_items (meal_id, food_item_id, quantity_g, calories,
+                                 proteins, carbohydrates, fats, fiber)
+              VALUES ($1, $2, 100, 239, 27.30, 0, 3.57, NULL)
+           RETURNING fiber`,
+        [repas, aliment],
+      );
+
+      expect(fibre).toBeNull();
+    });
+
+    it('refuse toujours une fibre NEGATIVE sur une ligne de repas', async () => {
+      const utilisateur = await creerUtilisateur();
+      const categorie = await creerCategorie();
+      const aliment = await creerAliment(categorie);
+      const repas = await creerRepas(utilisateur);
+
+      const erreur = await refuse(
+        `INSERT INTO meal_items (meal_id, food_item_id, quantity_g, calories,
+                                 proteins, carbohydrates, fats, fiber)
+              VALUES ($1, $2, 100, 239, 27.30, 0, 3.57, -0.5)`,
+        [repas, aliment],
+      );
+
+      expect(erreur.contrainte).toBe('ck_meal_items_fiber');
+    });
+  });
+
   describe('Contraintes de validation (CHECK)', () => {
     it('une adresse sans arobase est refusee', async () => {
       const erreur = await refuse(`INSERT INTO users (email, password_hash) VALUES ($1, $2)`, [

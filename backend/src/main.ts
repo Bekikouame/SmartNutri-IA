@@ -4,6 +4,7 @@ import 'reflect-metadata';
 
 import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
@@ -29,7 +30,10 @@ import {
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // Type Express explicite : `app.set('trust proxy', ...)` appartient a la
+  // plateforme Express, pas a l'interface generique de NestJS. Le declarer
+  // ici evite une assertion de type au point d'utilisation.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
 
   // La configuration n'est lisible qu'une fois l'application creee : c'est
   // ConfigModule qui l'a validee pendant l'initialisation, et le fournisseur
@@ -37,6 +41,29 @@ async function bootstrap(): Promise<void> {
   const config = app.get<AppConfiguration>(APP_CONFIG);
 
   app.useLogger(buildLogLevels(config.logLevel));
+
+  /**
+   * SECURITE — confiance aux mandataires (etape 13).
+   *
+   * Express ne lit l'en-tete `X-Forwarded-For` que si on le lui demande, et
+   * les deux reglages extremes sont dangereux :
+   *
+   *  - **ne jamais faire confiance** : derriere un repartiteur de charge,
+   *    toutes les requetes portent l'adresse du repartiteur. La limitation de
+   *    debit compte alors TOUS les utilisateurs ensemble, et le premier
+   *    emballe fait repondre 429 aux autres ;
+   *  - **faire confiance a tout** : n'importe quel client peut alors annoncer
+   *    l'adresse qu'il veut, et contourner la limite a chaque requete.
+   *
+   * On declare donc un NOMBRE de mandataires de confiance. Express remonte
+   * exactement ce nombre de sauts dans `X-Forwarded-For` et ignore le reste,
+   * qui est sous le controle du client. Zero par defaut : aucune confiance,
+   * le reglage sur pour une exposition directe.
+   */
+  if (config.trustProxyHops > 0) {
+    app.set('trust proxy', config.trustProxyHops);
+    logger.log(`Mandataires de confiance : ${String(config.trustProxyHops)}`);
+  }
 
   /**
    * SECURITE — en-tetes HTTP.
@@ -108,6 +135,26 @@ async function bootstrap(): Promise<void> {
   if (config.swaggerEnabled) {
     configureSwagger(app);
     logger.log(`Documentation Swagger : /${SWAGGER_PATH}`);
+
+    /**
+     * Swagger expose la forme complete de l'API : toutes les routes, tous les
+     * champs, toutes les bornes de validation. Ce n'est pas une faille - rien
+     * n'y est accessible sans jeton - mais c'est une carte offerte a qui
+     * cherche une prise.
+     *
+     * Le demarrage n'est PAS interrompu : certaines equipes exposent
+     * legitimement la documentation derriere un reseau prive, et refuser de
+     * demarrer les en empecherait. L'avertissement, lui, est inscrit dans les
+     * journaux de chaque demarrage, et le reglage figure dans la liste de
+     * controle de deploiement.
+     */
+    if (config.isProduction) {
+      logger.warn(
+        'SWAGGER_ENABLED=true alors que NODE_ENV=production : la documentation de ' +
+          'l’API est publiquement exposee. Mettez SWAGGER_ENABLED=false, ou ' +
+          'restreignez l’acces en amont.',
+      );
+    }
   } else {
     logger.log('Documentation Swagger desactivee par configuration.');
   }

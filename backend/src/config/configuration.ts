@@ -46,7 +46,96 @@ export interface DatabaseConfiguration {
   readonly ssl: boolean;
 }
 
+/**
+ * Configuration de l'authentification.
+ *
+ * `secret` n'est jamais journalise ni renvoye : il n'apparait dans aucune
+ * trace de demarrage, contrairement aux parametres de connexion a la base dont
+ * l'hote et le nom sont affiches.
+ */
+export interface AuthConfiguration {
+  readonly secret: string;
+  readonly accessTtlSeconds: number;
+  readonly refreshTtlSeconds: number;
+  readonly issuer: string;
+  readonly audience: string;
+  /** Duree de validite d'un lien de verification d'adresse, en secondes. */
+  readonly emailVerificationTtlSeconds: number;
+}
+
+/**
+ * Verification des adresses e-mail.
+ *
+ * `publicBaseUrl` est l'adresse du CLIENT, pas celle de l'API : un lien
+ * d'e-mail doit ouvrir une page, pas repondre du JSON.
+ */
+export interface MailConfiguration {
+  readonly from: string;
+  readonly publicBaseUrl: string;
+}
+
 /** Configuration applicative, entierement typee et prete a l'emploi. */
+/**
+ * Stockage des images de repas, compatible S3.
+ *
+ * Le §9 interdit PostgreSQL pour les images et impose un service de fichiers
+ * independant. Le code ne connait que l'interface S3 : passer de MinIO a un
+ * vrai S3 ne demande que de changer ces valeurs.
+ */
+export interface StorageConfiguration {
+  readonly endpoint: string;
+  readonly region: string;
+  readonly accessKey: string;
+  readonly secretKey: string;
+  readonly bucket: string;
+  /** MinIO attend `http://hote/seau/cle` ; AWS prefere le sous-domaine. */
+  readonly forcePathStyle: boolean;
+  /** Duree de vie d'une URL pre-signee de lecture, en secondes. */
+  readonly urlTtlSeconds: number;
+}
+
+/**
+ * Reglages du moteur d'analyse d'images (etape 8).
+ *
+ * Aucun choix de fournisseur ici : voir le commentaire de `validation.ts`. Les
+ * deux valeurs presentes servent le §8, qui exige un delai d'attente et rend
+ * ce delai verifiable.
+ */
+export interface AiConfiguration {
+  /** Delai accorde a une analyse, en millisecondes. */
+  readonly analysisTimeoutMs: number;
+  /** Latence artificielle du fournisseur simule. Zero hors des tests. */
+  readonly simulatedLatencyMs: number;
+}
+
+/**
+ * Limitation de debit, exigee par le §9.
+ *
+ * `authMax` est distinct de `max` parce que les deux protegent des choses
+ * differentes : la limite generale protege le serveur, la limite
+ * d'authentification protege les comptes des utilisateurs.
+ */
+export interface RateLimitConfiguration {
+  readonly ttlSeconds: number;
+  readonly max: number;
+  readonly authMax: number;
+}
+
+/**
+ * Rappels programmes. Voir `validation.ts` pour le raisonnement : les heures
+ * sont les seules decisions de produit du mecanisme, et elles vivent donc dans
+ * l'environnement.
+ */
+export interface RemindersConfiguration {
+  readonly enabled: boolean;
+  readonly scanIntervalMinutes: number;
+  readonly batchMax: number;
+  readonly hydrationHour: number;
+  readonly mealHour: number;
+  readonly activityHour: number;
+  readonly activityInactiveDays: number;
+}
+
 export interface AppConfiguration {
   readonly nodeEnv: ValidatedEnvironment['NODE_ENV'];
   readonly port: number;
@@ -57,6 +146,15 @@ export interface AppConfiguration {
   readonly isProduction: boolean;
   readonly isTest: boolean;
   readonly database: DatabaseConfiguration;
+  readonly auth: AuthConfiguration;
+  readonly storage: StorageConfiguration;
+  readonly ai: AiConfiguration;
+  readonly rateLimit: RateLimitConfiguration;
+  readonly mail: MailConfiguration;
+  readonly reminders: RemindersConfiguration;
+  /** Nombre de mandataires de confiance devant l'application. Voir
+   *  `TRUST_PROXY_HOPS` dans `validation.ts`. */
+  readonly trustProxyHops: number;
 }
 
 /**
@@ -93,5 +191,47 @@ export function buildAppConfiguration(configService: ConfigService): AppConfigur
       poolMax: configService.getOrThrow<number>('DATABASE_POOL_MAX'),
       ssl: configService.getOrThrow<boolean>('DATABASE_SSL'),
     },
+    auth: {
+      secret: configService.getOrThrow<string>('JWT_SECRET'),
+      accessTtlSeconds: configService.getOrThrow<number>('JWT_ACCESS_TTL_SECONDS'),
+      refreshTtlSeconds: configService.getOrThrow<number>('JWT_REFRESH_TTL_SECONDS'),
+      issuer: configService.getOrThrow<string>('JWT_ISSUER'),
+      audience: configService.getOrThrow<string>('JWT_AUDIENCE'),
+      emailVerificationTtlSeconds: configService.getOrThrow<number>(
+        'EMAIL_VERIFICATION_TTL_SECONDS',
+      ),
+    },
+    storage: {
+      endpoint: configService.getOrThrow<string>('STORAGE_ENDPOINT'),
+      region: configService.getOrThrow<string>('STORAGE_REGION'),
+      accessKey: configService.getOrThrow<string>('STORAGE_ACCESS_KEY'),
+      secretKey: configService.getOrThrow<string>('STORAGE_SECRET_KEY'),
+      bucket: configService.getOrThrow<string>('STORAGE_BUCKET'),
+      forcePathStyle: configService.getOrThrow<boolean>('STORAGE_FORCE_PATH_STYLE'),
+      urlTtlSeconds: configService.getOrThrow<number>('STORAGE_URL_TTL_SECONDS'),
+    },
+    ai: {
+      analysisTimeoutMs: configService.getOrThrow<number>('AI_ANALYSIS_TIMEOUT_MS'),
+      simulatedLatencyMs: configService.getOrThrow<number>('AI_SIMULATED_LATENCY_MS'),
+    },
+    rateLimit: {
+      ttlSeconds: configService.getOrThrow<number>('RATE_LIMIT_TTL_SECONDS'),
+      max: configService.getOrThrow<number>('RATE_LIMIT_MAX'),
+      authMax: configService.getOrThrow<number>('RATE_LIMIT_AUTH_MAX'),
+    },
+    mail: {
+      from: configService.getOrThrow<string>('MAIL_FROM'),
+      publicBaseUrl: configService.getOrThrow<string>('APP_PUBLIC_BASE_URL'),
+    },
+    reminders: {
+      enabled: configService.getOrThrow<boolean>('REMINDERS_ENABLED'),
+      scanIntervalMinutes: configService.getOrThrow<number>('REMINDERS_SCAN_INTERVAL_MINUTES'),
+      batchMax: configService.getOrThrow<number>('REMINDERS_BATCH_MAX'),
+      hydrationHour: configService.getOrThrow<number>('REMINDER_HYDRATION_HOUR'),
+      mealHour: configService.getOrThrow<number>('REMINDER_MEAL_HOUR'),
+      activityHour: configService.getOrThrow<number>('REMINDER_ACTIVITY_HOUR'),
+      activityInactiveDays: configService.getOrThrow<number>('REMINDER_ACTIVITY_INACTIVE_DAYS'),
+    },
+    trustProxyHops: configService.getOrThrow<number>('TRUST_PROXY_HOPS'),
   };
 }

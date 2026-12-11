@@ -1,0 +1,52 @@
+# =============================================================================
+# Ce qui ne doit JAMAIS entrer dans le contexte de construction
+# -----------------------------------------------------------------------------
+# Un fichier exclu ici n'est meme pas envoye au demon Docker : il ne peut donc
+# ni finir dans une couche, ni etre lu par un `COPY` maladroit, ni ralentir la
+# construction.
+# =============================================================================
+
+# --- Secrets ----------------------------------------------------------------
+# Le point le plus important de ce fichier. `.env` contient le mot de passe de
+# la base, le secret de signature des jetons et les cles du stockage. Une
+# couche Docker est publique des que l'image est poussee, et un `docker history`
+# suffit a la relire.
+.env
+.env.*
+!.env.example
+
+# --- Dependances et build locaux --------------------------------------------
+# node_modules est reinstalle dans l'image par `npm ci` : le copier
+# apporterait des binaires compiles pour macOS dans une image Linux.
+node_modules
+dist
+build
+*.tsbuildinfo
+
+# --- Tests et couverture ----------------------------------------------------
+# Les tests ne tournent pas dans l'image de production. Ils tournent en CI,
+# avant la construction.
+test
+coverage
+coverage-etape*
+**/*.spec.ts
+
+# --- Outillage de developpement ---------------------------------------------
+eslint.config.mjs
+.prettierrc
+.prettierignore
+.nvmrc
+compose.yaml
+compose.prod.yaml
+docker
+Dockerfile
+.dockerignore
+
+# --- Divers -----------------------------------------------------------------
+.git
+.gitignore
+*.log
+.DS_Store
+README.md
+activites-exemple.json
+catalogue-exemple.json

@@ -1,5 +1,6 @@
-import { Column, CreateDateColumn, Entity, Unique } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Unique } from 'typeorm';
 
+import type { NumericString } from '../../../database/numeric.js';
 import { PrimaryUuidColumn } from '../../../database/primary-uuid.column.js';
 import { INTENSITY_ENUM_NAME, Intensity } from '../activities.enums.js';
 
@@ -14,6 +15,9 @@ import { INTENSITY_ENUM_NAME, Intensity } from '../activities.enums.js';
  * catalogue ne doit pas trouer l'historique d'un utilisateur.
  */
 @Entity({ name: 'activities' })
+// Bornes du Compendium of Physical Activities : le repos complet vaut 1 par
+// definition, et les efforts les plus intenses mesures plafonnent vers 23.
+@Check('ck_activities_met', 'met IS NULL OR (met >= 1 AND met <= 25)')
 @Unique('activities_name_unique', ['name'])
 export class Activity {
   @PrimaryUuidColumn()
@@ -45,6 +49,26 @@ export class Activity {
     enumName: INTENSITY_ENUM_NAME,
   })
   public intensity!: Intensity;
+
+  /**
+   * MET propre a cette activite, ou `null`.
+   *
+   * ## CE QUE LA COLONNE AMELIORE
+   *
+   * L'estimation des calories de l'etape 9 vaut `MET x poids x heures`, avec
+   * un MET **representant de bande** : 2,5 / 4,5 / 7,0 pour les trois
+   * intensites. Le Compendium of Physical Activities donne des valeurs par
+   * activite - la marche rapide n'a pas le MET du yoga, meme si les deux sont
+   * « moderes ». D-020 nommait ce point « la premiere source d'imprecision ».
+   *
+   * ## POURQUOI NULLABLE
+   *
+   * Une activite sans MET propre garde le representant de sa bande. La colonne
+   * ameliore sans rien casser, et une valeur absente n'est **pas inventee** :
+   * mettre 4,5 partout reviendrait a pretendre connaitre ce qu'on ignore.
+   */
+  @Column({ name: 'met', type: 'numeric', precision: 4, scale: 2, nullable: true })
+  public met!: NumericString | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   public createdAt!: Date;

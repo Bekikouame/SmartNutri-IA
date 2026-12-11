@@ -91,8 +91,23 @@ export class FoodItem {
   @Column({ name: 'fats_per_100g', type: 'numeric', ...PRECISION_PER_100G })
   public fatsPer100g!: NumericString;
 
-  @Column({ name: 'fiber_per_100g', type: 'numeric', ...PRECISION_PER_100G })
-  public fiberPer100g!: NumericString;
+  /**
+   * Fibres pour 100 g, **facultatives**.
+   *
+   * ## POURQUOI `NULL` EST AUTORISE DEPUIS LE 2026-12-11
+   *
+   * Mesure sur Open Food Facts : 60 % des produits portent les quatre autres
+   * valeurs mais pas la fibre. Les deux conduites possibles etaient mauvaises -
+   * ecrire 0 inventerait une valeur nutritionnelle, et rejeter la fiche
+   * perdrait ses calories, ses macronutriments ET ses allergenes pour une
+   * seule valeur manquante.
+   *
+   * `NULL` signifie « non renseignee », et le client doit l'afficher ainsi.
+   * Surtout pas « 0 g » : un fromage sans fibre renseignee n'est pas un fromage
+   * sans fibres.
+   */
+  @Column({ name: 'fiber_per_100g', type: 'numeric', nullable: true, ...PRECISION_PER_100G })
+  public fiberPer100g!: NumericString | null;
 
   /**
    * Provenance de la donnee : `CIQUAL`, `USDA`, `saisie_manuelle`...
@@ -103,6 +118,31 @@ export class FoodItem {
    */
   @Column({ name: 'source', type: 'text' })
   public source!: string;
+
+  /**
+   * Date a laquelle la composition en allergenes a ete renseignee et verifiee.
+   *
+   * ## LA COLONNE QUI EMPECHE UNE FAUSSE ASSURANCE
+   *
+   * `food_item_allergens` ne porte que les allergenes **declares**. Sans cette
+   * colonne, deux situations opposees seraient indistinguables :
+   *
+   * | Lignes dans `food_item_allergens` | `allergens_reviewed_at` | Ce que l'API doit dire |
+   * |---|---|---|
+   * | aucune | `NULL` | « composition **inconnue** » |
+   * | aucune | renseignee | « aucun allergene declare dans cette fiche » |
+   * | une ou plusieurs | renseignee | la liste, avec son niveau de presence |
+   *
+   * Confondre les deux premieres lignes reviendrait a repondre « aucun
+   * allergene » pour une fiche dont personne n'a jamais regarde la
+   * composition - exactement la fausse assurance que le §9 interdit.
+   *
+   * Nullable, et `NULL` par defaut : toutes les fiches importees avant la
+   * migration « Allergenes » sont donc declarees inconnues, ce qui est la
+   * verite.
+   */
+  @Column({ name: 'allergens_reviewed_at', type: 'timestamptz', nullable: true })
+  public allergensReviewedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   public createdAt!: Date;
